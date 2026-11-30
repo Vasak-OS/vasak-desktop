@@ -346,4 +346,29 @@ mod tests {
         let last = volume(50, false);
         assert!(osd_warranted(Some(&last), &volume(50, true)));
     }
+
+    #[test]
+    fn el_icono_de_volumen_sigue_los_tramos() {
+        // Silenciado gana sobre cualquier nivel.
+        assert_eq!(get_volume_icon_name(true, 90), "audio-volume-muted");
+        assert_eq!(get_volume_icon_name(true, 0), "audio-volume-muted");
+        // Los cortes: > 66 alto, > 33 medio, el resto bajo.
+        assert_eq!(get_volume_icon_name(false, 67), "audio-volume-high");
+        assert_eq!(get_volume_icon_name(false, 66), "audio-volume-medium");
+        assert_eq!(get_volume_icon_name(false, 34), "audio-volume-medium");
+        assert_eq!(get_volume_icon_name(false, 33), "audio-volume-low");
+        assert_eq!(get_volume_icon_name(false, 0), "audio-volume-low");
+    }
+
+    #[test]
+    fn el_porcentaje_escala_entre_el_minimo_y_el_maximo() {
+        assert_eq!(get_volume_percentage(0, 0, 100), 0);
+        assert_eq!(get_volume_percentage(50, 0, 100), 50);
+        assert_eq!(get_volume_percentage(100, 0, 100), 100);
+        // Un rango que no arranca en cero.
+        assert_eq!(get_volume_percentage(150, 100, 200), 50);
+        // Un rango degenerado no divide por cero: da 0.
+        assert_eq!(get_volume_percentage(50, 100, 100), 0);
+        assert_eq!(get_volume_percentage(50, 100, 50), 0);
+    }
 }

@@ -27,7 +27,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::sync::Mutex;
 
 /// El proceso que puentea la cámara del teléfono hacia el dispositivo virtual.
@@ -317,24 +317,27 @@ async fn preguntar_las_capturas(conexion: &zbus::Connection) -> Option<Vec<Uso>>
 
     let sesiones: Vec<(String, String)> = respuesta.body().deserialize().ok()?;
 
-    Some(
-        sesiones
-            .into_iter()
-            .map(|(sesion, app_id)| Uso {
-                // El nombre que la aplicación declara de sí misma. Puede venir
-                // vacío —una aplicación sin sandbox puede no declararlo— y ahí
-                // vale más decir «una aplicación» que dejar el renglón mudo.
-                aplicacion: if app_id.is_empty() {
-                    String::from("?")
-                } else {
-                    app_id
-                },
-                // El identificador de la sesión del portal, que es lo que hay
-                // que mandar de vuelta para cortarla.
-                detalle: sesion,
-            })
-            .collect(),
-    )
+    Some(sesiones_a_usos(sesiones))
+}
+
+/// Traduce `(sesión, app_id)` del agente a la lista que ve el panel.
+fn sesiones_a_usos(sesiones: Vec<(String, String)>) -> Vec<Uso> {
+    sesiones
+        .into_iter()
+        .map(|(sesion, app_id)| Uso {
+            // El nombre que la aplicación declara de sí misma. Puede venir
+            // vacío —una aplicación sin sandbox puede no declararlo— y ahí
+            // vale más decir «una aplicación» que dejar el renglón mudo.
+            aplicacion: if app_id.is_empty() {
+                String::from("?")
+            } else {
+                app_id
+            },
+            // El identificador de la sesión del portal, que es lo que hay que
+            // mandar de vuelta para cortarla.
+            detalle: sesion,
+        })
+        .collect()
 }
 
 /// Sigue las capturas de pantalla.
@@ -439,7 +442,11 @@ pub struct EstadoDePrivacidad(pub Ultimo);
 ///
 /// El candado tampoco se suelta antes de emitir: si se soltara, dos tareas
 /// podrían publicar sus fotos en el orden inverso al que las guardaron.
-async fn anunciar(app: &AppHandle, ultimo: &Ultimo, cambio: impl FnOnce(&mut EnUso)) {
+async fn anunciar<R: Runtime>(
+    app: &AppHandle<R>,
+    ultimo: &Ultimo,
+    cambio: impl FnOnce(&mut EnUso),
+) {
     let mut guardado = ultimo.lock().await;
 
     let mut nuevo = guardado.clone();
@@ -778,6 +785,54 @@ mod pruebas {
             assert!(!uso.aplicacion.is_empty());
             assert!(uso.detalle.starts_with("/dev/video"));
         }
+    }
+
+    #[test]
+    fn una_sesion_sin_app_id_se_muestra_con_interrogacion() {
+        let usos = sesiones_a_usos(vec![
+            ("sesion-1".into(), "org.gnome.Screenshot".into()),
+            // Una aplicación sin sandbox puede no declarar su nombre.
+            ("sesion-2".into(), String::new()),
+        ]);
+        assert_eq!(
+            usos[0],
+            Uso {
+                aplicacion: "org.gnome.Screenshot".into(),
+                detalle: "sesion-1".into(),
+            }
+        );
+        assert_eq!(usos[1].aplicacion, "?", "nunca un renglón mudo");
+        assert_eq!(usos[1].detalle, "sesion-2", "la sesión es para cortarla");
+    }
+
+    /// El bug que motivó pasar el cambio como una función de un solo campo: un
+    /// vigilante no puede borrar lo que escribió el otro.
+    #[tokio::test]
+    async fn cada_vigilante_toca_solo_su_campo() {
+        let app = tauri::test::mock_app();
+        let ultimo: Ultimo = Arc::new(Mutex::new(EnUso::default()));
+
+        let camara = vec![Uso {
+            aplicacion: "zoom".into(),
+            detalle: "/dev/video0".into(),
+        }];
+        anunciar(app.handle(), &ultimo, |estado| {
+            estado.camara = camara.clone()
+        })
+        .await;
+
+        let microfono = vec![Uso {
+            aplicacion: "obs".into(),
+            detalle: "Micrófono".into(),
+        }];
+        anunciar(app.handle(), &ultimo, |estado| {
+            estado.microfono = microfono.clone()
+        })
+        .await;
+
+        let estado = ultimo.lock().await.clone();
+        assert_eq!(estado.camara, camara, "el micrófono no borró la cámara");
+        assert_eq!(estado.microfono, microfono);
     }
 
     /// Con una cámara de verdad abierta, el recorrido tiene que encontrarla.
