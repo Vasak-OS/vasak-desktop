@@ -6,6 +6,7 @@
  * se ve lo que de verdad cruza hacia Rust, no una función doblada.
  */
 export {
+	activateSavedWifi,
 	connectToWifi,
 	deleteWifiConnection,
 	getSavedWifiNetworks,
