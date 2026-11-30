@@ -587,6 +587,38 @@ mod tests {
     }
 
     #[test]
+    fn una_grilla_negativa_no_da_estado() {
+        // `as_u32` descarta los negativos: una grilla así no se numera.
+        let info = json!({
+            "id": 1,
+            "workspace": { "x": 0, "y": 0, "grid_width": -1.0, "grid_height": 2.0 }
+        });
+        assert_eq!(state_from_output(&info), None);
+    }
+
+    #[test]
+    fn sin_nombre_legible_no_hay_distribucion() {
+        // `layout` ausente: no se puede dibujar la píldora.
+        assert_eq!(layout_from_state(&json!({}), &HashMap::new()), None);
+    }
+
+    #[test]
+    fn sin_lista_de_posibles_hay_una_sola() {
+        // Sin `possible-layouts` el contador cae a 1 y el índice se acota a 0.
+        let state = json!({ "layout": "English (US)", "layout-index": 5 });
+        let layout = layout_from_state(&state, &HashMap::new()).unwrap();
+        assert_eq!(layout.count, 1);
+        assert_eq!(layout.index, 0);
+        assert_eq!(next_index(&layout), 0, "con una sola no hay a qué pasar");
+    }
+
+    #[test]
+    fn un_nombre_sin_letras_deja_el_codigo_corto_vacio() {
+        // Sin código y sin caracteres alfanuméricos no hay iniciales que sacar.
+        assert_eq!(short_label(None, "--- ---"), "");
+    }
+
+    #[test]
     fn tras_una_sesion_que_anduvo_el_reintento_es_rapido() {
         // Aunque el backoff haya llegado al tope, si la vuelta se suscribió
         // y después se cayó el socket, el próximo intento espera la base.

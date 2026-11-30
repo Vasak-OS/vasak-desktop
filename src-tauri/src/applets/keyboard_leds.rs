@@ -2,10 +2,10 @@ use super::Applet;
 use async_trait::async_trait;
 use serde_json::json;
 use std::error::Error;
+use std::os::unix::io::AsRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::{fs, io};
-use std::os::unix::io::AsRawFd;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::windows_apps::create_osd_window;
@@ -33,6 +33,15 @@ fn caps_osd_value(active: bool) -> f64 {
     }
 }
 
+/// Si un anuncio de Caps Lock tiene que mostrar el OSD.
+///
+/// El ícono del panel se sincroniza siempre, pero sacar un OSD sólo porque la
+/// sesión arrancó con Caps Lock apagado sería ruido: en el anuncio inicial sólo
+/// el caso «encendido» lo muestra; cualquier cambio posterior, siempre.
+fn should_show_caps_osd(active: bool, initial: bool) -> bool {
+    !initial || active
+}
+
 /// Tells the panel and the OSD about a Caps Lock state.
 ///
 /// `initial` marks the announcement made at startup: the panel icon always has
@@ -44,7 +53,7 @@ fn announce_caps_state(app: &AppHandle, active: bool, initial: bool) {
 
     let _ = app.emit("caps-lock-changed", json!({ "active": active }));
 
-    if !initial || active {
+    if should_show_caps_osd(active, initial) {
         show_osd_sync(icon, caps_osd_value(active), 1.0, label, app);
     }
 }
@@ -108,11 +117,39 @@ struct InputEvent {
     value: i32,
 }
 
+/// Qué dice un evento de evdev sobre el Bloq Mayús.
+#[derive(Debug, PartialEq, Eq)]
+enum CapsEvent {
+    /// El kernel reportó la luz directamente.
+    Set(bool),
+    /// Se soltó la tecla: hay que preguntarle la luz al dispositivo, porque
+    /// algunos teclados no emiten el evento de LED.
+    Query,
+    /// No tiene que ver con el Bloq Mayús.
+    Ignore,
+}
+
+/// Clasifica un evento de evdev sin tocar el dispositivo.
+///
+/// La parte pura de la decodificación del bucle de lectura: el `EV_KEY` al
+/// soltar deja la consulta al `fd` afuera, para quien tenga el descriptor.
+fn classify_caps_event(type_: u16, code: u16, value: i32) -> CapsEvent {
+    match (type_, code, value) {
+        (EV_LED, LED_CAPSL, valor) => CapsEvent::Set(valor != 0),
+        (EV_KEY, KEY_CAPSLOCK, 0) => CapsEvent::Query,
+        _ => CapsEvent::Ignore,
+    }
+}
+
 /// Si el dispositivo dice tener luz de Bloq Mayús.
 fn tiene_luz_de_mayusculas(fd: std::os::unix::io::RawFd) -> bool {
     let mut luces: u8 = 0;
     let leidos = unsafe {
-        libc::ioctl(fd, EVIOCGBIT_LED, &mut luces as *mut u8 as *mut libc::c_void)
+        libc::ioctl(
+            fd,
+            EVIOCGBIT_LED,
+            &mut luces as *mut u8 as *mut libc::c_void,
+        )
     };
 
     leidos >= 0 && (luces >> LED_CAPSL) & 1 == 1
@@ -218,16 +255,12 @@ fn spawn_evdev_caps_monitor(app: AppHandle, running: Arc<AtomicBool>) {
 
                 let evento: InputEvent = unsafe { std::mem::transmute(buf) };
 
-                let nuevo = match (evento.type_, evento.code, evento.value) {
-                    (EV_LED, LED_CAPSL, valor) => Some(valor != 0),
+                let nuevo = match classify_caps_event(evento.type_, evento.code, evento.value) {
+                    CapsEvent::Set(valor) => valor,
                     // Al soltar la tecla el kernel ya movió la luz; preguntarla
                     // cubre a los teclados que no emiten el evento de LED.
-                    (EV_KEY, KEY_CAPSLOCK, 0) => Some(caps_led_state(fd)),
-                    _ => None,
-                };
-
-                let Some(nuevo) = nuevo else {
-                    continue;
+                    CapsEvent::Query => caps_led_state(fd),
+                    CapsEvent::Ignore => continue,
                 };
 
                 // `swap` y no `load`+`store`: dos teclados pueden traer el mismo
@@ -274,12 +307,18 @@ async fn read_mic_muted() -> Option<bool> {
         .map(|text| text.trim().contains("yes"))
 }
 
-async fn announce_mic_state(app: &AppHandle, muted: bool) {
-    let (label, icon) = if muted {
+/// OSD label and icon for a microphone mute state. Pure: it is the frontend
+/// contract, same shape as [`caps_indicator`].
+fn mic_indicator(muted: bool) -> (&'static str, &'static str) {
+    if muted {
         ("osd.micMuted", "microphone-sensitivity-muted")
     } else {
         ("osd.micActive", "microphone-sensitivity-high")
-    };
+    }
+}
+
+async fn announce_mic_state(app: &AppHandle, muted: bool) {
+    let (label, icon) = mic_indicator(muted);
 
     let _ = app.emit("mic-mute-changed", json!({ "active": muted }));
     let _ = crate::commands::osd::show_osd_internal(
@@ -301,9 +340,9 @@ async fn announce_mic_state(app: &AppHandle, muted: bool) {
 /// when something actually happened.
 fn spawn_mic_monitor(app: AppHandle, running: Arc<AtomicBool>) {
     tokio::spawn(async move {
+        use std::process::Stdio;
         use tokio::io::{AsyncBufReadExt, BufReader};
         use tokio::process::Command;
-        use std::process::Stdio;
 
         let mut last_muted: Option<bool> = read_mic_muted().await;
         let mut backoff = std::time::Duration::from_secs(1);
@@ -418,5 +457,63 @@ mod tests {
     #[test]
     fn each_state_maps_to_a_distinct_indicator() {
         assert_ne!(caps_indicator(true), caps_indicator(false));
+    }
+
+    #[test]
+    fn el_osd_inicial_solo_aparece_si_caps_esta_encendido() {
+        // Al arrancar la sesión: apagado no molesta, encendido avisa.
+        assert!(!should_show_caps_osd(false, true));
+        assert!(should_show_caps_osd(true, true));
+        // Cualquier cambio posterior siempre muestra el OSD.
+        assert!(should_show_caps_osd(false, false));
+        assert!(should_show_caps_osd(true, false));
+    }
+
+    #[test]
+    fn el_indicador_de_microfono_distingue_silenciado_de_activo() {
+        assert_eq!(
+            mic_indicator(true),
+            ("osd.micMuted", "microphone-sensitivity-muted")
+        );
+        assert_eq!(
+            mic_indicator(false),
+            ("osd.micActive", "microphone-sensitivity-high")
+        );
+        assert_ne!(mic_indicator(true), mic_indicator(false));
+    }
+
+    #[test]
+    fn un_evento_de_luz_dice_el_estado_directo() {
+        // EV_LED con la luz de mayúsculas: el valor es el estado.
+        assert_eq!(
+            classify_caps_event(EV_LED, LED_CAPSL, 1),
+            CapsEvent::Set(true)
+        );
+        assert_eq!(
+            classify_caps_event(EV_LED, LED_CAPSL, 0),
+            CapsEvent::Set(false)
+        );
+    }
+
+    #[test]
+    fn soltar_la_tecla_obliga_a_preguntar_la_luz() {
+        // Sólo al soltar (value 0): apretar no mueve la luz todavía.
+        assert_eq!(
+            classify_caps_event(EV_KEY, KEY_CAPSLOCK, 0),
+            CapsEvent::Query
+        );
+        assert_eq!(
+            classify_caps_event(EV_KEY, KEY_CAPSLOCK, 1),
+            CapsEvent::Ignore,
+            "apretar no decide nada"
+        );
+    }
+
+    #[test]
+    fn otros_eventos_se_ignoran() {
+        // La luz de Bloq Num (LED 0) no es la nuestra.
+        assert_eq!(classify_caps_event(EV_LED, 0, 1), CapsEvent::Ignore);
+        // Otra tecla cualquiera.
+        assert_eq!(classify_caps_event(EV_KEY, 30, 0), CapsEvent::Ignore);
     }
 }

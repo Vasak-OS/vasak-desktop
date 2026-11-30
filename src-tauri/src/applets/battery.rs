@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use zbus::zvariant::OwnedValue;
 use zbus::{Connection, Message, MessageStream};
 
@@ -45,8 +45,7 @@ impl Applet for BatteryApplet {
         // Check SysFS availability first (cheap, no D-Bus)
         let sysfs_battery = "/sys/class/power_supply/BAT0";
         let has_sysfs_battery = Path::new(sysfs_battery).exists();
-        let has_sysfs = has_sysfs_battery
-            || Path::new("/sys/class/power_supply/AC0").exists();
+        let has_sysfs = has_sysfs_battery || Path::new("/sys/class/power_supply/AC0").exists();
 
         // Try D-Bus path
         if let Some(conn) = get_system_connection(&app_handle).await {
@@ -111,12 +110,7 @@ impl BatteryApplet {
         }
     }
 
-    async fn run_dbus_loop(
-        &self,
-        app_handle: AppHandle,
-        mut conn: Connection,
-        mut path: String,
-    ) {
+    async fn run_dbus_loop(&self, app_handle: AppHandle, mut conn: Connection, mut path: String) {
         let mut reconnect_attempts = 0u32;
         let max_reconnects = 5;
 
@@ -303,10 +297,7 @@ impl BatteryApplet {
     ///   - The signal body couldn't be parsed
     ///   - There are invalidated properties (requiring a full GetAll refresh)
     ///   - No existing cache to merge into
-    async fn handle_properties_changed(
-        msg: &Message,
-        conn: &Connection,
-    ) -> Option<BatteryInfo> {
+    async fn handle_properties_changed(msg: &Message, conn: &Connection) -> Option<BatteryInfo> {
         // Parse the PropertiesChanged signal body:
         // (interface_name: String, changed_properties: HashMap<String, OwnedValue>, invalidated_properties: Vec<String>)
         let body: (String, HashMap<String, OwnedValue>, Vec<String>) =
@@ -358,8 +349,11 @@ impl BatteryApplet {
         Some(cached)
     }
 
-    async fn emit_if_changed(
-        app_handle: &AppHandle,
+    /// Genérica sobre el runtime para probar la decisión de avisar con un
+    /// `AppHandle` de mentira (ver `applets/system_resources.rs`): emitir por
+    /// `AppHandle` concreto no se cubre en Sonar.
+    async fn emit_if_changed<R: Runtime>(
+        app_handle: &AppHandle<R>,
         last_info: &mut Option<BatteryInfo>,
         current: &Option<BatteryInfo>,
     ) {
@@ -389,7 +383,9 @@ fn read_sysfs_battery_info() -> Option<BatteryInfo> {
     }
 
     let read_str = |file: &str| -> Option<String> {
-        fs::read_to_string(bat_path.join(file)).ok().map(|s| s.trim().to_string())
+        fs::read_to_string(bat_path.join(file))
+            .ok()
+            .map(|s| s.trim().to_string())
     };
 
     let capacity: f64 = read_str("capacity")?.parse().ok()?;
@@ -403,7 +399,8 @@ fn read_sysfs_battery_info() -> Option<BatteryInfo> {
         "discharging" => "Discharging",
         "full" => "FullyCharged",
         _ => "Unknown",
-    }.to_string();
+    }
+    .to_string();
 
     // Time estimates (seconds in sysfs, or 0 if unavailable)
     let time_to_empty = read_str("time_to_empty_now")
@@ -789,4 +786,201 @@ async fn find_battery_path(conn: &Connection) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zbus::zvariant::Value;
+
+    /// Arma el mapa `{propiedad: valor}` tal como lo entrega `GetAll` de UPower.
+    fn props(pairs: Vec<(&str, Value<'static>)>) -> HashMap<String, OwnedValue> {
+        pairs
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), OwnedValue::try_from(v).unwrap()))
+            .collect()
+    }
+
+    fn vacia() -> BatteryInfo {
+        BatteryInfo {
+            has_battery: false,
+            percentage: 0.0,
+            state: "Unknown".into(),
+            time_to_empty: None,
+            time_to_full: None,
+            is_present: false,
+            is_charging: false,
+            vendor: None,
+            model: None,
+            technology: None,
+            energy: None,
+            energy_full: None,
+            energy_full_design: None,
+            voltage: None,
+            temperature: None,
+            serial: None,
+        }
+    }
+
+    #[test]
+    fn el_candado_envenenado_se_recupera_en_vez_de_paniquear() {
+        // `lock().unwrap()` paniquearía tras un envenenamiento; `tomar` no, y eso
+        // es lo que evita que el indicador muera para el resto de la sesión.
+        let candado: Mutex<u32> = Mutex::new(7);
+        let referencia = &candado;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = referencia.lock().unwrap();
+            panic!("muere con el candado tomado");
+        }));
+        assert!(candado.lock().is_err(), "el candado quedó envenenado");
+        assert_eq!(*tomar(&candado), 7, "se recupera el valor entero");
+        *tomar(&candado) = 9;
+        assert_eq!(*tomar(&candado), 9);
+    }
+
+    #[test]
+    fn el_numero_de_estado_de_upower_se_traduce() {
+        let caso = |state: u32| {
+            parse_battery_info_from_props(&props(vec![
+                ("IsPresent", Value::Bool(true)),
+                ("Percentage", Value::F64(55.0)),
+                ("State", Value::U32(state)),
+            ]))
+        };
+        assert_eq!(caso(1).state, "Charging");
+        assert!(caso(1).is_charging, "sólo el 1 está cargando");
+        assert_eq!(caso(2).state, "Discharging");
+        assert!(!caso(2).is_charging);
+        assert_eq!(caso(3).state, "Empty");
+        assert_eq!(caso(4).state, "FullyCharged");
+        assert_eq!(caso(5).state, "PendingCharge");
+        assert_eq!(caso(6).state, "PendingDischarge");
+        assert_eq!(
+            caso(99).state,
+            "Unknown",
+            "un número desconocido no inventa"
+        );
+    }
+
+    #[test]
+    fn parsear_las_propiedades_arma_la_bateria_entera() {
+        let info = parse_battery_info_from_props(&props(vec![
+            ("IsPresent", Value::Bool(true)),
+            ("Percentage", Value::F64(82.5)),
+            ("State", Value::U32(2)),
+            ("TimeToEmpty", Value::I64(3600)),
+            ("Technology", Value::U32(1)),
+            ("Vendor", Value::from("ACME")),
+            ("Model", Value::from("BAT-9000")),
+            ("Energy", Value::F64(40.0)),
+            ("Voltage", Value::F64(11.4)),
+            ("Serial", Value::from("SN1")),
+        ]));
+        assert!(info.has_battery && info.is_present);
+        assert_eq!(info.percentage, 82.5);
+        assert_eq!(info.time_to_empty, Some(3600));
+        assert_eq!(info.technology.as_deref(), Some("Lithium ion"));
+        assert_eq!(info.vendor.as_deref(), Some("ACME"));
+        assert_eq!(info.energy, Some(40.0));
+        assert_eq!(info.voltage, Some(11.4));
+        assert_eq!(info.serial.as_deref(), Some("SN1"));
+    }
+
+    #[test]
+    fn una_tecnologia_desconocida_no_queda_vacia() {
+        let info = parse_battery_info_from_props(&props(vec![("Technology", Value::U32(42))]));
+        assert_eq!(info.technology.as_deref(), Some("Unknown"));
+    }
+
+    #[test]
+    fn una_senal_mezcla_solo_lo_que_cambio_sobre_la_cache() {
+        let mut cache = vacia();
+        cache.percentage = 50.0;
+        cache.state = "Discharging".into();
+        cache.vendor = Some("ACME".into());
+
+        // Sólo cambia el porcentaje: el resto se conserva.
+        merge_properties_into_cache(&mut cache, &props(vec![("Percentage", Value::F64(49.0))]));
+        assert_eq!(cache.percentage, 49.0);
+        assert_eq!(cache.state, "Discharging", "no se tocó lo que no vino");
+        assert_eq!(cache.vendor.as_deref(), Some("ACME"));
+
+        // Un cambio de estado arrastra `is_charging`.
+        merge_properties_into_cache(&mut cache, &props(vec![("State", Value::U32(1))]));
+        assert_eq!(cache.state, "Charging");
+        assert!(cache.is_charging);
+    }
+
+    #[test]
+    fn un_vendor_vacio_en_la_senal_borra_el_anterior() {
+        let mut cache = vacia();
+        cache.vendor = Some("ACME".into());
+        // `Vendor` presente pero vacío: `prop_string` lo vuelve `None`.
+        merge_properties_into_cache(&mut cache, &props(vec![("Vendor", Value::from(""))]));
+        assert_eq!(cache.vendor, None);
+    }
+
+    #[test]
+    fn los_extractores_rechazan_el_tipo_equivocado_y_la_cadena_vacia() {
+        let mapa = props(vec![
+            ("Percentage", Value::F64(12.0)),
+            ("State", Value::U32(2)),
+            ("Serial", Value::from("")),
+            ("Vendor", Value::from("ACME")),
+        ]);
+        // Pedir un bool donde hay un f64 no cuela.
+        assert_eq!(prop_bool(&mapa, "Percentage"), None);
+        // Un u32 donde hay un f64 tampoco.
+        assert_eq!(prop_u32(&mapa, "Percentage"), None);
+        assert_eq!(prop_f64(&mapa, "Percentage"), Some(12.0));
+        assert_eq!(prop_u32(&mapa, "State"), Some(2));
+        // La cadena vacía se trata como ausencia.
+        assert_eq!(prop_string(&mapa, "Serial"), None);
+        assert_eq!(prop_string(&mapa, "Vendor").as_deref(), Some("ACME"));
+        // Una clave que no está.
+        assert_eq!(prop_f64(&mapa, "NoExiste"), None);
+    }
+
+    #[tokio::test]
+    async fn solo_se_avisa_cuando_el_cambio_vale_la_pena() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle();
+
+        let base = {
+            let mut info = vacia();
+            info.has_battery = true;
+            info.percentage = 50.0;
+            info.state = "Discharging".into();
+            info
+        };
+
+        // Primera lectura: no había nada, se guarda.
+        let mut last: Option<BatteryInfo> = None;
+        BatteryApplet::emit_if_changed(handle, &mut last, &Some(base.clone())).await;
+        assert_eq!(last.as_ref().unwrap().percentage, 50.0);
+
+        // Un cambio menor al umbral de 0.5 % no mueve el estado avisado.
+        let mut casi = base.clone();
+        casi.percentage = 50.3;
+        BatteryApplet::emit_if_changed(handle, &mut last, &Some(casi)).await;
+        assert_eq!(last.as_ref().unwrap().percentage, 50.0, "0.3 % no alcanza");
+
+        // Un cambio mayor sí.
+        let mut baja = base.clone();
+        baja.percentage = 49.0;
+        BatteryApplet::emit_if_changed(handle, &mut last, &Some(baja)).await;
+        assert_eq!(last.as_ref().unwrap().percentage, 49.0);
+
+        // Enchufar: cambia `is_charging` aunque el porcentaje no.
+        let mut cargando = base.clone();
+        cargando.percentage = 49.0;
+        cargando.is_charging = true;
+        cargando.state = "Charging".into();
+        BatteryApplet::emit_if_changed(handle, &mut last, &Some(cargando)).await;
+        assert!(last.as_ref().unwrap().is_charging);
+
+        // `None` no borra lo último avisado.
+        BatteryApplet::emit_if_changed(handle, &mut last, &None).await;
+        assert!(last.is_some(), "un None no pisa el último estado bueno");
+    }
 }

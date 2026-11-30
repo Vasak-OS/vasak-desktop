@@ -254,6 +254,7 @@ pub async fn watch(app: &AppHandle, conn: &Connection) -> Result<(), Box<dyn std
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tray::bus_tests::PrivateBus;
 
     /// Contra el servicio de verdad en un bus **privado**, nunca el de la
     /// sesión: `tests/equalizer/fake-service.py` hace de WirePlumber.
@@ -330,5 +331,95 @@ mod tests {
         assert!(check_gain(10, 0.0, 10, range).is_err());
         assert!(check_gain(0, 12.5, 10, range).is_err());
         assert!(check_gain(0, f64::NAN, 10, range).is_err());
+    }
+
+    #[test]
+    fn los_bordes_del_rango_entran_y_el_infinito_no() {
+        let range = (-12.0, 12.0);
+        // Los extremos exactos son válidos.
+        assert!(check_gain(0, -12.0, 10, range).is_ok());
+        assert!(check_gain(0, 12.0, 10, range).is_ok());
+        // Un pelo por debajo, no.
+        assert!(check_gain(0, -12.01, 10, range).is_err());
+        assert!(check_gain(0, f64::INFINITY, 10, range).is_err());
+        assert!(check_gain(0, f64::NEG_INFINITY, 10, range).is_err());
+    }
+
+    /// Un `org.vasak.Equalizer1` de mentira con valores fijos, servido en un bus
+    /// privado: no se toca el de la sesión. Cubre la lectura entera sin
+    /// WirePlumber. Mirror de `tests/equalizer/fake-service.py`.
+    struct FakeEqualizer;
+
+    #[zbus::interface(name = "org.vasak.Equalizer1")]
+    impl FakeEqualizer {
+        #[zbus(property)]
+        fn frequencies(&self) -> Vec<f64> {
+            vec![31.0, 63.0, 125.0]
+        }
+        #[zbus(property)]
+        fn gain_range(&self) -> (f64, f64) {
+            (-12.0, 12.0)
+        }
+        #[zbus(property)]
+        fn presets(&self) -> Vec<String> {
+            vec!["flat".into(), "rock".into()]
+        }
+        #[zbus(property)]
+        fn preset(&self) -> String {
+            "flat".into()
+        }
+        #[zbus(property)]
+        fn gains(&self) -> Vec<f64> {
+            vec![0.0, 0.0, 0.0]
+        }
+        #[zbus(property)]
+        fn enabled(&self) -> bool {
+            true
+        }
+        #[zbus(property)]
+        fn available(&self) -> bool {
+            true
+        }
+        #[zbus(property)]
+        fn saved(&self) -> bool {
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn sin_el_servicio_en_el_bus_el_estado_dice_que_no_esta() {
+        let bus = crate::tray::bus_tests::private_bus!();
+        let client = bus.connect().await;
+        // Nadie tiene el nombre: `service_present` da falso y sale el «missing».
+        // Se llama a `fetch_state` y no a `read_state` para no tocar el global
+        // `LAST_STATE`, que otra prueba comprueba en paralelo.
+        let state = fetch_state(&client).await;
+        assert!(!state.service);
+        assert!(state.gains.is_empty());
+        assert_eq!(state.range, EqualizerState::missing().range);
+    }
+
+    #[tokio::test]
+    async fn con_el_servicio_se_lee_el_estado_entero() {
+        let bus = crate::tray::bus_tests::private_bus!();
+        let _server = bus
+            .connect_serving(|builder| builder.serve_at(PATH, FakeEqualizer)?.name(SERVICE))
+            .await;
+        let client = bus.connect().await;
+
+        // `fetch_state` (no `read_state`) para no escribir el global `LAST_STATE`.
+        let state = fetch_state(&client).await;
+        assert!(state.service, "el fake no apareció en el bus");
+        assert_eq!(state.frequencies, vec![31.0, 63.0, 125.0]);
+        assert_eq!(state.range, (-12.0, 12.0));
+        assert_eq!(state.presets, vec!["flat", "rock"]);
+        assert_eq!(state.preset, "flat");
+        assert_eq!(state.gains.len(), 3);
+        assert!(state.enabled);
+        assert!(state.available);
+        assert!(!state.saved, "el fake dice que no está guardado");
+
+        // Y el proxy sin caché se construye sobre esa misma conexión.
+        assert!(proxy(&client).await.is_ok());
     }
 }
