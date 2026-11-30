@@ -18,6 +18,21 @@ fn clear_sink_cache() {
     }
 }
 
+/// El `Name` del sink por omisión en la salida de `pactl info`. Función pura,
+/// para probar el parseo sin `pactl`.
+///
+/// `pactl` cambió la capitalización de esta etiqueta entre versiones, así que
+/// se acepta en las dos formas.
+fn parse_default_sink(info_output: &str) -> Option<String> {
+    info_output.lines().find_map(|line| {
+        let trimmed = line.trim();
+        trimmed
+            .strip_prefix("Default Sink:")
+            .or_else(|| trimmed.strip_prefix("default sink:"))
+            .map(|suffix| suffix.trim().to_string())
+    })
+}
+
 /// Obtiene el nombre del sink de audio por defecto (con caché de 2s)
 fn get_default_sink_name() -> Result<String> {
     if let Ok(cache) = sink_cache().lock() {
@@ -30,20 +45,10 @@ fn get_default_sink_name() -> Result<String> {
 
     let info_output = CommandExecutor::run(CMD_PACTL, &["info"])?;
 
-    let default_sink = info_output
-        .lines()
-        .find_map(|line| {
-            // `pactl` cambió la capitalización de esta etiqueta entre versiones.
-            let trimmed = line.trim();
-            trimmed
-                .strip_prefix("Default Sink:")
-                .or_else(|| trimmed.strip_prefix("default sink:"))
-                .map(|suffix| suffix.trim().to_string())
-        })
-        .ok_or_else(|| {
-            log_error("No se encontró el sink por defecto en pactl info");
-            VasakError::NotFound("No se encontró el sink por defecto".to_string())
-        })?;
+    let default_sink = parse_default_sink(&info_output).ok_or_else(|| {
+        log_error("No se encontró el sink por defecto en pactl info");
+        VasakError::NotFound("No se encontró el sink por defecto".to_string())
+    })?;
 
     if let Ok(mut cache) = sink_cache().lock() {
         let _ = cache.insert((default_sink.clone(), Instant::now()));
@@ -73,12 +78,13 @@ fn parse_volume_percent(output: &str) -> Result<i64> {
         .ok_or_else(|| VasakError::Parse("No se pudo parsear el porcentaje de volumen".to_string()))
 }
 
-/// Obtiene la información actual del volumen del sistema
-pub fn get_volume() -> Result<VolumeInfo> {
-    let sink = get_default_sink_name()?;
-    let list_output = CommandExecutor::run(CMD_PACTL, &["list", "sinks"])?;
-
-    // Encontrar la sección del sink por defecto
+/// El volumen (en %) y el silencio del sink por omisión, de su sección en
+/// `pactl list sinks`. Función pura, para probar el parseo sin `pactl`.
+///
+/// Recorre hasta la sección cuyo `Name:` casa con el sink pedido y devuelve su
+/// volumen y su estado de silencio; el volumen queda en `None` si esa sección
+/// no trae ninguno.
+fn parse_sink_volume(list_output: &str, sink: &str) -> (Option<i64>, bool) {
     let mut in_sink = false;
     let mut volume_pct = None;
     let mut is_muted = false;
@@ -123,6 +129,16 @@ pub fn get_volume() -> Result<VolumeInfo> {
             }
         }
     }
+
+    (volume_pct, is_muted)
+}
+
+/// Obtiene la información actual del volumen del sistema
+pub fn get_volume() -> Result<VolumeInfo> {
+    let sink = get_default_sink_name()?;
+    let list_output = CommandExecutor::run(CMD_PACTL, &["list", "sinks"])?;
+
+    let (volume_pct, is_muted) = parse_sink_volume(&list_output, &sink);
 
     // Si no encontramos datos del sink por defecto, intentar parse global
     let current = volume_pct
@@ -819,6 +835,59 @@ Source #53
     fn el_volumen_del_microfono_se_lee_de_pactl() {
         let output = "Volume: mono: 30840 /  47% / -19,64 dB\n        balance 0,00\n";
         assert_eq!(parse_volume_percent(output).unwrap(), 47);
+    }
+
+    #[test]
+    fn el_sink_por_omision_se_lee_en_las_dos_capitalizaciones() {
+        // `pactl` escribe la etiqueta de una forma u otra según la versión; las
+        // dos tienen que dar el mismo nombre, ya recortado.
+        let mayus = "Server String: /run/.../native\nDefault Sink: alsa_output.analog-stereo\n";
+        let minus = "server string: ...\ndefault sink: alsa_output.analog-stereo\n";
+        assert_eq!(
+            parse_default_sink(mayus).as_deref(),
+            Some("alsa_output.analog-stereo")
+        );
+        assert_eq!(
+            parse_default_sink(minus).as_deref(),
+            Some("alsa_output.analog-stereo")
+        );
+    }
+
+    #[test]
+    fn sin_la_etiqueta_no_hay_sink_por_omision() {
+        // Sin la línea `Default Sink:`, no se inventa un nombre: `get_volume`
+        // depende de este `None` para devolver `NotFound`.
+        assert!(parse_default_sink("Server String: foo\nUser Name: bar\n").is_none());
+    }
+
+    #[test]
+    fn el_volumen_sale_de_la_seccion_del_sink_por_omision() {
+        // La segunda placa es la elegida: hay que saltar la primera (su `Name:`
+        // no casa) y leer el volumen y el silencio de la que corresponde.
+        let output = "\
+Sink #52
+	Name: alsa_output.otra
+	Mute: no
+	Volume: front-left: 65536 / 100% / 0,00 dB
+
+Sink #77
+	Name: alsa_output.elegida
+	Mute: yes
+	Volume: front-left: 22938 /  35% / -27,36 dB
+";
+        let (volume, muted) = parse_sink_volume(output, "alsa_output.elegida");
+        assert_eq!(volume, Some(35));
+        assert!(muted);
+    }
+
+    #[test]
+    fn un_sink_sin_volumen_deja_el_porcentaje_en_none() {
+        // La sección del sink pedido no trae `Volume:`: el volumen queda en
+        // `None` para que `get_volume` caiga al parseo global.
+        let output = "Sink #1\n\tName: alsa_output.x\n\tMute: no\n";
+        let (volume, muted) = parse_sink_volume(output, "alsa_output.x");
+        assert_eq!(volume, None);
+        assert!(!muted);
     }
 
     #[test]

@@ -467,6 +467,30 @@ mod tests {
         let ventana = WaylandManager::view_to_window_info(&minimizada).expect("debería listarse");
         assert!(ventana.is_minimized);
     }
+
+    #[test]
+    fn sin_rol_deciden_los_demas_filtros_y_la_ventana_se_lista() {
+        // Cuando Wayfire no manda `role` (`nil`), no se puede decidir por ahí:
+        // una aplicación de verdad, con su `app-id` y su título, igual se lista.
+        let sin_rol = vista(50, "firefox", "Inicio", "nil", "nil", "workspace");
+        let ventana = WaylandManager::view_to_window_info(&sin_rol).expect("debería listarse");
+        assert_eq!(ventana.app_id.as_deref(), Some("firefox"));
+    }
+
+    #[test]
+    fn una_superficie_de_capa_se_reconoce_por_su_type_sin_rol() {
+        // Red de seguridad: sin `role`, las superficies de capa se reconocen por
+        // el `type` que Wayfire deriva de su capa. Un `dock` y cualquier `type`
+        // que contenga `layer-shell` no van al panel.
+        for tipo in ["dock", "background", "overlay", "algo-layer-shell"] {
+            let capa = vista(60, "firefox", "Título", "nil", tipo, "workspace");
+            assert_eq!(
+                WaylandManager::view_to_window_info(&capa),
+                None,
+                "una superficie con type {tipo} llegó al panel"
+            );
+        }
+    }
 }
 
 /// Sobre una respuesta real de `window-rules/list-views`, capturada de esta
