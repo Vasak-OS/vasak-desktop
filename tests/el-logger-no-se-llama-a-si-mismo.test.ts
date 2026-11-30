@@ -210,4 +210,19 @@ describe('el logger no se llama a sí mismo', () => {
 
 		expect(attempts).toBe(2);
 	});
+
+	test('los métodos debug, info, warning y error envían y reportan un envío que falla', async () => {
+		attempts = 0;
+		throughOriginalConsole.length = 0;
+		deliver = () => Promise.reject(new Error('backend caído'));
+
+		logger.debug('uno');
+		logger.info('dos');
+		logger.warning('tres');
+		logger.error('cuatro');
+		await settle();
+
+		expect(attempts).toBe(4);
+		expect(throughOriginalConsole.filter((line) => line.includes('[Logger]'))).toHaveLength(4);
+	});
 });
