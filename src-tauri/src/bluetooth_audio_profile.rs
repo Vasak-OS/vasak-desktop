@@ -421,4 +421,85 @@ mod tests {
         let mut tracker = ProfileTracker::default();
         assert!(tracker.apply(&json!({ "id": 1 })).is_empty());
     }
+
+    // ── El tracker global, el canal y el comando ───────────────────────────
+    //
+    // Lo de arriba prueba un `ProfileTracker` propio; esto ejerce el estado
+    // compartido —`ingest`, `subscribe`, `get_bluetooth_audio_profile`—, que es
+    // el camino real: la monitorización de `pw-dump` lo alimenta y el applet lo
+    // consulta. El canal es global, así que cada prueba usa una MAC propia y
+    // busca su aviso entre el ruido de las demás.
+
+    /// El aviso de una MAC concreta, hasta un tope de espera. Se saltea lo que
+    /// no es suyo —otras pruebas publican por el mismo canal— y tolera un
+    /// `Lagged` sin darlo por perdido.
+    async fn recibir_mac(
+        rx: &mut broadcast::Receiver<BluetoothAudioProfile>,
+        mac: &str,
+    ) -> Option<BluetoothAudioProfile> {
+        let buscar = async {
+            loop {
+                match rx.recv().await {
+                    Ok(profile) if profile.address == mac => return Some(profile),
+                    Ok(_) => continue,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(2), buscar)
+            .await
+            .ok()
+            .flatten()
+    }
+
+    #[tokio::test]
+    async fn ingest_avisa_por_el_canal_el_perfil_que_cambio_y_su_salida() {
+        const MAC2: &str = "AA:BB:CC:DD:EE:01";
+        let mut rx = subscribe();
+
+        ingest(&json!([{
+            "id": 9001,
+            "type": "PipeWire:Interface:Node",
+            "info": { "props": {
+                "device.api": "bluez5",
+                "api.bluez5.address": MAC2,
+                "api.bluez5.profile": "a2dp-sink",
+                "api.bluez5.codec": "LDAC"
+            }}
+        }]));
+
+        let aviso = recibir_mac(&mut rx, MAC2)
+            .await
+            .expect("el cambio de perfil tiene que llegar por el canal");
+        assert_eq!(aviso.profile.as_deref(), Some("a2dp-sink"));
+        assert_eq!(aviso.codec.as_deref(), Some("LDAC"));
+
+        // El comando lo da igual, en minúscula como lo manda el complemento de
+        // Bluetooth: es lo que lee el applet al abrirse sin un cambio nuevo.
+        let ahora = get_bluetooth_audio_profile(MAC2.to_lowercase())
+            .await
+            .expect("sigue en el tracker tras ingerirlo");
+        assert_eq!(ahora.codec.as_deref(), Some("LDAC"));
+
+        // Al irse el nodo, el aviso lleva el perfil en `None` para que la
+        // interfaz saque el satélite, no se lo deje colgado.
+        ingest(&json!([{ "id": 9001, "info": null }]));
+        let salida = recibir_mac(&mut rx, MAC2)
+            .await
+            .expect("la salida del dispositivo también se avisa");
+        assert_eq!(salida.profile, None);
+        assert_eq!(salida.codec, None);
+        assert_eq!(get_bluetooth_audio_profile(MAC2.into()).await, None);
+    }
+
+    #[tokio::test]
+    async fn el_comando_sin_la_mac_no_devuelve_perfil() {
+        // Una MAC que nunca entró por `pw-dump`: no es un dispositivo de audio o
+        // no está conectado. Es `None`, no un perfil vacío.
+        assert_eq!(
+            get_bluetooth_audio_profile("FF:FF:FF:FF:FF:FF".into()).await,
+            None
+        );
+    }
 }

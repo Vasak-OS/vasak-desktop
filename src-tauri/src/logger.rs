@@ -530,3 +530,94 @@ mod bridge_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod frontend_y_conveniencia_tests {
+    use super::*;
+
+    fn ruta_del_log() -> Option<PathBuf> {
+        LOGGER
+            .lock()
+            .ok()
+            .map(|logger| logger.get_current_log_path())
+    }
+
+    fn linea_con<'a>(contenido: &'a str, marca: &str) -> Option<&'a str> {
+        contenido.lines().find(|line| line.contains(marca))
+    }
+
+    /// `log_from_js` traduce el nivel que manda la consola del frontend antes de
+    /// archivarlo. El alias `WARN`, y que lo desconocido caiga en `INFO`, son
+    /// justo lo que se rompe en silencio si alguien toca el `match`: un `warn`
+    /// archivado como `INFO` deja de volcarse al instante.
+    #[test]
+    fn log_from_js_traduce_cada_nivel_y_lo_marca_como_js() {
+        let Some(ruta) = ruta_del_log() else { return };
+        let marca = format!("js-niveles-{}", std::process::id());
+
+        // Las seis entradas: se llaman todas para ejercer cada rama del `match`.
+        let casos = [
+            ("DEBUG", "DEBUG"),
+            ("info", "INFO"),
+            ("WARN", "WARNING"),
+            ("warning", "WARNING"),
+            ("Error", "ERROR"),
+            ("ruido", "INFO"), // lo que no es ninguno cae en INFO
+        ];
+        for (nivel, _) in casos {
+            log_from_js(nivel, &format!("{marca}-{nivel}"));
+        }
+        flush();
+
+        let contenido = std::fs::read_to_string(&ruta).unwrap_or_default();
+        // `DEBUG` sólo se archiva en modo desarrollo, así que su línea se afirma
+        // únicamente ahí; las demás siempre, que es donde están las trampas.
+        for (nivel, etiqueta) in casos {
+            if nivel == "DEBUG" && !cfg!(debug_assertions) {
+                continue;
+            }
+            let linea = linea_con(&contenido, &format!("{marca}-{nivel}"))
+                .unwrap_or_else(|| panic!("falta la línea de '{nivel}'"));
+            assert!(
+                linea.contains(etiqueta) && linea.contains("JS"),
+                "'{nivel}' se archivó como «{linea}», se esperaba {etiqueta} y fuente JS"
+            );
+        }
+    }
+
+    /// Las funciones de conveniencia de Rust archivan con su nivel. Avisos y
+    /// errores se vuelcan al instante (por eso se los puede leer sin esperar).
+    #[test]
+    fn las_funciones_de_conveniencia_escriben_con_su_nivel() {
+        let Some(ruta) = ruta_del_log() else { return };
+        let marca = format!("conveniencia-{}", std::process::id());
+
+        log_debug(&format!("{marca}-d"));
+        log_info(&format!("{marca}-i"));
+        log_warning(&format!("{marca}-w"));
+        log_error(&format!("{marca}-e"));
+        flush();
+
+        let contenido = std::fs::read_to_string(&ruta).unwrap_or_default();
+        let aviso = linea_con(&contenido, &format!("{marca}-w")).expect("el aviso se archiva");
+        assert!(
+            aviso.contains("WARNING") && aviso.contains("RUST"),
+            "{aviso}"
+        );
+        let error = linea_con(&contenido, &format!("{marca}-e")).expect("el error se archiva");
+        assert!(error.contains("ERROR") && error.contains("RUST"), "{error}");
+        assert!(
+            contenido.contains(&format!("{marca}-i")),
+            "el info se archiva"
+        );
+    }
+
+    /// La ruta que informa `get_log_file_path` es el log del día dentro de
+    /// `vasak-desktop`: es lo que muestra la interfaz para «abrir el registro».
+    #[test]
+    fn get_log_file_path_apunta_al_log_del_dia() {
+        let ruta = get_log_file_path();
+        assert!(ruta.contains("vasak-desktop"), "{ruta}");
+        assert!(ruta.ends_with(".log"), "{ruta}");
+    }
+}

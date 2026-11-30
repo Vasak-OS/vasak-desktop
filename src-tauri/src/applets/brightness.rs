@@ -161,6 +161,11 @@ mod tests {
     }
 
     #[test]
+    fn el_nombre_es_el_que_registra_el_manager() {
+        assert_eq!(BrightnessApplet.name(), "brightness");
+    }
+
+    #[test]
     fn el_osd_es_el_del_panel_interno() {
         let both = BrightnessReport {
             monitors: vec![
