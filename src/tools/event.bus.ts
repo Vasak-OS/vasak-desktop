@@ -123,7 +123,7 @@ class SharedEventBus {
 					setTimeout(() => {
 						const retryEntry = this.listeners.get(event);
 						if (retryEntry === entry && entry.unlisten === null && entry.handlers.size > 0) {
-							registerListener(true);
+							void registerListener(true);
 						}
 					}, 1000);
 				} else {
@@ -142,7 +142,7 @@ class SharedEventBus {
 			}
 		};
 
-		registerListener();
+		void registerListener();
 	}
 
 	/**

@@ -1,6 +1,6 @@
 <template>
   <!-- El encabezado queda fijo y la lista se desplaza sola: con el scroll en
-       todo el bloque, unas cuantas notificaciones empujaban los controles del
+       el bloque entero, unas cuantas notificaciones empujaban los controles del
        centro —música, brillo, volumen— fuera de la pantalla. -->
   <div class="flex flex-col w-full min-h-0">
     <div

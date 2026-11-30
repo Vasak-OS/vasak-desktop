@@ -70,7 +70,7 @@ export function withMonitorWidgets(
 	}
 
 	const byMonitor = {
-		...((desktop.widgetsByMonitor as Record<string, unknown>) ?? {}),
+		...(desktop.widgetsByMonitor as Record<string, unknown> | undefined),
 		[label]: placements,
 	};
 	return { ...current, desktop: { ...desktop, widgetsByMonitor: byMonitor } };

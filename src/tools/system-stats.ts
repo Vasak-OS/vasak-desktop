@@ -22,13 +22,13 @@ export function cpuPercent(previous: SystemStats | null, next: SystemStats): num
 	if (!previous) return 0;
 	const total = next.cpu_total - previous.cpu_total;
 	const idle = next.cpu_idle - previous.cpu_idle;
-	if (!(total > 0)) return 0;
+	if (Number.isNaN(total) || total <= 0) return 0;
 	return clampPercent(((total - idle) / total) * 100);
 }
 
 /** La memoria en uso, 0–100. */
 export function memoryPercent(stats: SystemStats): number {
-	if (!(stats.mem_total_kib > 0)) return 0;
+	if (Number.isNaN(stats.mem_total_kib) || stats.mem_total_kib <= 0) return 0;
 	return clampPercent(
 		((stats.mem_total_kib - stats.mem_available_kib) / stats.mem_total_kib) * 100
 	);
@@ -36,7 +36,7 @@ export function memoryPercent(stats: SystemStats): number {
 
 /** Bytes por segundo en una unidad y un decimal; debajo de 1 kB/s es cero. */
 export function formatRate(bytes: number): string {
-	if (!(bytes >= 1024)) return '0 kB/s';
+	if (Number.isNaN(bytes) || bytes < 1024) return '0 kB/s';
 	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} kB/s`;
 	return `${(bytes / (1024 * 1024)).toFixed(1)} MB/s`;
 }

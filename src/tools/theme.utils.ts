@@ -11,7 +11,7 @@
  * the document root.
  */
 
-const transitionColorProperties = [
+const transitionColorProperties = new Set([
 	'color',
 	'background-color',
 	'border-color',
@@ -26,17 +26,14 @@ const transitionColorProperties = [
 	'caret-color',
 	'text-decoration-color',
 	'column-rule-color',
-];
+]);
 
 export function cancelRunningThemeTransitions(): void {
 	const elements = document.querySelectorAll('.theme-transition');
 	elements.forEach((el) => {
 		const animations = el.getAnimations();
 		for (const anim of animations) {
-			if (
-				anim instanceof CSSTransition &&
-				transitionColorProperties.includes(anim.transitionProperty)
-			) {
+			if (anim instanceof CSSTransition && transitionColorProperties.has(anim.transitionProperty)) {
 				anim.finish();
 			}
 		}

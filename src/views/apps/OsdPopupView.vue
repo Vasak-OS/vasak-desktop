@@ -50,9 +50,9 @@ function scheduleHide() {
 
 	hideTimeout = setTimeout(() => {
 		visible.value = false;
-		hideWindowTimeout = setTimeout(() => {
+		hideWindowTimeout = setTimeout(async () => {
 			try {
-				currentWindow.hide();
+				await currentWindow.hide();
 			} catch {
 				/* window already hidden */
 			}

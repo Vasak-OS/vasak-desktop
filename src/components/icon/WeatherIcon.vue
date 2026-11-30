@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import { useI18n } from '@vasakgroup/tauri-plugin-i18n';
 import { ThemeIcon } from '@vasakgroup/vue-libvasak';
-import { computed, type Ref, ref } from 'vue';
+import { computed } from 'vue';
 import weatherCodesData from '@/data/weatherCodes.json';
 import type { CodeDataType, WeatherInfo } from '@/interfaces/weather';
 
@@ -9,7 +9,6 @@ const { t } = useI18n();
 
 const codeData: CodeDataType = weatherCodesData as CodeDataType;
 
-const weatherInfo: Ref<WeatherInfo | null> = ref(null);
 const props = defineProps<{
 	code: number;
 	dayOrNight: 'day' | 'night';
@@ -24,13 +23,11 @@ const props = defineProps<{
 	sizeClass?: string;
 }>();
 
-const iconName = computed(() => {
-	weatherInfo.value = codeData[String(props.code)];
-	if (weatherInfo.value) {
-		return weatherInfo.value[props.dayOrNight].image;
-	}
-	return 'weather-severe-alert';
-});
+const weatherInfo = computed<WeatherInfo | null>(() => codeData[String(props.code)] ?? null);
+
+const iconName = computed(() =>
+	weatherInfo.value ? weatherInfo.value[props.dayOrNight].image : 'weather-severe-alert'
+);
 
 const descripcion = computed(() =>
 	weatherInfo.value

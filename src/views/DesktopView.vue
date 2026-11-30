@@ -312,10 +312,7 @@ onMounted(async () => {
 	playbackListeners.push(
 		await listen<{ state?: string }>('battery-update', (event) => {
 			onBattery.value = event.payload?.state === 'Discharging';
-		})
-	);
-
-	playbackListeners.push(
+		}),
 		await listen<boolean>('wallpaper-playback', (event) => {
 			pausedFromOutside.value = event.payload === false;
 		})
@@ -340,15 +337,6 @@ onUnmounted(() => {
 	playbackListeners.forEach((off) => {
 		off();
 	});
-});
-
-const showHiddenFiles = computed(
-	() => (configStore as any).config?.desktop?.showhiddenfiles ?? false
-);
-
-watch(showHiddenFiles, () => {
-	if (!isSecondaryMonitor.value) {
-	}
 });
 
 /**
@@ -421,7 +409,7 @@ useSharedEvent('config-changed', async () => {
   <!-- Widgets: ahora viven en una cuadrícula con su posición guardada, y se
        mueven, se agregan y se sacan desde el modo edición. Antes estaban
        apilados en un flex centrado, sin posición ni nada que se pudiera tocar.
-       En todos los monitores, no sólo el principal: cada salida tiene su propio
+       En cada monitor, no sólo el principal: cada salida tiene su propio
        layout (`monitorId`), así el secundario también ofrece el clic derecho
        —cambiar el fondo, abrir Configuración— y la edición de widgets. -->
   <WidgetLayer :config="(configStore as any).config" :monitor-id="monitorId" />

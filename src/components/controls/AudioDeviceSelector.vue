@@ -169,6 +169,9 @@ function getDeviceName(device: AudioDevice): string {
 const options = computed<OptionGroupOption<string>[]>(() =>
 	devices.value.map((device) => {
 		const inactive = device.active === false;
+		let badge: string | undefined;
+		if (device.is_default) badge = t('components.AudioDeviceSelector.default');
+		else if (inactive) badge = t('components.AudioDeviceSelector.available');
 		return {
 			value: device.id,
 			label: getDeviceName(device),
@@ -178,11 +181,7 @@ const options = computed<OptionGroupOption<string>[]>(() =>
 						'{0}',
 						String(Math.round(device.volume * 100))
 					),
-			badge: device.is_default
-				? t('components.AudioDeviceSelector.default')
-				: inactive
-					? t('components.AudioDeviceSelector.available')
-					: undefined,
+			badge,
 		};
 	})
 );

@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core';
-import { CHANGED_EVENT } from '@vasakgroup/plugin-vsk-store';
 
 /**
  * Los eventos del calendario, del almacén local de vasak-accounts.
@@ -115,4 +114,4 @@ export const requestCalendarAccessAgain = (): Promise<ReaskOutcome> =>
  * calendario y que antes de creerle nada comprueba que el dueño del nombre
  * del sincronizador sea el de verdad.
  */
-export const CALENDAR_CHANGED = CHANGED_EVENT;
+export { CHANGED_EVENT as CALENDAR_CHANGED } from '@vasakgroup/plugin-vsk-store';

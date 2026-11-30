@@ -181,8 +181,10 @@ const summary = computed(() =>
 );
 
 /** El nombre accesible de una tarea: ir a su ventana, o abrir la carpeta de descargas. */
-const taskLabel = (entry: ActivityEntry) =>
-	`${t(`components.TrayMusicControl.${entry.windowId ? 'goToApp' : 'openDownloads'}`)}: ${entry.title}`;
+const taskLabel = (entry: ActivityEntry) => {
+	const action = t(`components.TrayMusicControl.${entry.windowId ? 'goToApp' : 'openDownloads'}`);
+	return `${action}: ${entry.title}`;
+};
 
 /** El nombre del botón: qué hace y sobre qué, para quien no ve el icono. */
 const accessibleName = computed(() => {

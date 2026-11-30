@@ -251,13 +251,15 @@ export function panelBarClasses(
 		parts.push(
 			'absolute',
 			COMPACT_CENTER[position],
-			keepsEdgeGap(style) ? anchor.gap : anchor.flush
+			keepsEdgeGap(style) ? anchor.gap : anchor.flush,
+			TRACK_COMPACT[position]
 		);
-		parts.push(TRACK_COMPACT[position]);
 	} else {
-		parts.push('relative');
-		parts.push(keepsEdgeGap(style) ? DETACHED_SPAN[position] : EDGE_SPAN[position]);
-		parts.push(TRACK_DISTRIBUTED[position]);
+		parts.push(
+			'relative',
+			keepsEdgeGap(style) ? DETACHED_SPAN[position] : EDGE_SPAN[position],
+			TRACK_DISTRIBUTED[position]
+		);
 	}
 
 	return parts.join(' ');

@@ -320,7 +320,7 @@ onMounted(async () => {
 	performance.mark('panel-ready');
 	performance.measure('panel-startup', 'panel-mounted', 'panel-ready');
 	// Signal backend that panel has painted - triggers deferred applets
-	emit('panel-ready', {});
+	void emit('panel-ready', {});
 
 	// After the readiness signal: the device service is a deferred applet, so
 	// it has not subscribed yet, and nothing here belongs on the path that
