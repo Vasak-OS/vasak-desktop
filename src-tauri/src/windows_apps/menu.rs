@@ -346,4 +346,23 @@ mod tests {
         assert_eq!(default_menu_button(PanelPosition::Left).y, 17.0);
         assert_eq!(default_menu_button(PanelPosition::Right).y, 17.0);
     }
+
+    #[test]
+    fn lo_que_informa_el_panel_se_recuerda_y_ancla_el_menu() {
+        // `remember_menu_button` lo escribe el comando que el panel llama al
+        // montarse; `toggle_menu` lo lee con `last_menu_button` para anclar el
+        // menú cuando lo abre la tecla Super (sin clic, sin rectángulo).
+        let button = MenuButton {
+            side: PanelPosition::Right,
+            rect: rect(3.0, 240.0),
+        };
+        remember_menu_button(button);
+        assert_eq!(last_menu_button(), Some(button));
+        // Y con ese informe, sin clic, el menú cuelga de ese botón y no del
+        // lugar por omisión.
+        assert_eq!(
+            resolve_menu_anchor(None, PanelPosition::Right, last_menu_button()),
+            rect(3.0, 240.0)
+        );
+    }
 }

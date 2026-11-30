@@ -540,4 +540,88 @@ mod tests {
         ));
         assert_eq!(items, before);
     }
+
+    /// `toggle-state` llega como `i`, pero hay elementos que lo mandan en otros
+    /// enteros; se acepta el que entra en un `i32` y se ignora el que no, en vez
+    /// de recortarlo a un estado que el elemento no pidió.
+    #[test]
+    fn get_i32_toma_cualquier_entero_que_entre_y_descarta_el_que_desborda() {
+        assert_eq!(get_i32(&Value::I32(5)), Some(5));
+        assert_eq!(get_i32(&Value::I16(-3)), Some(-3));
+        assert_eq!(get_i32(&Value::U8(200)), Some(200));
+        assert_eq!(get_i32(&Value::U16(40_000)), Some(40_000));
+        assert_eq!(get_i32(&Value::U32(7)), Some(7));
+        assert_eq!(get_i32(&Value::I64(-9)), Some(-9));
+        // Fuera del rango de i32: ausente, no un número recortado.
+        assert_eq!(get_i32(&Value::U32(u32::MAX)), None);
+        assert_eq!(get_i32(&Value::I64(i64::MAX)), None);
+        // Lo que no es un número no cuenta.
+        assert_eq!(get_i32(&Value::from("x")), None);
+    }
+
+    /// `ItemsPropertiesUpdated` quita una propiedad para que vuelva a su valor de
+    /// omisión; cada clave tiene el suyo y confundirlos deja la entrada con un
+    /// estado que el elemento ya no manda.
+    #[test]
+    fn cada_propiedad_quitada_vuelve_a_su_valor_por_omision() {
+        let mut e = new_entry(5);
+        e.label = "Salir".into();
+        e.enabled = false;
+        e.visible = false;
+        e.raw_type = Some("separator".into());
+        e.raw_children_display = Some("submenu".into());
+        e.icon = Some(TrayIcon {
+            name: Some("x".into()),
+            data: Some("y".into()),
+        });
+        e.shortcut = Some(vec![vec!["Control".into(), "q".into()]]);
+        e.disposition = Some(MenuDisposition::Alert);
+
+        for key in [
+            "label",
+            "enabled",
+            "visible",
+            "type",
+            "children-display",
+            "icon-name",
+            "icon-data",
+            "shortcut",
+            "disposition",
+        ] {
+            reset_property(&mut e, key);
+        }
+
+        assert_eq!(e.label, "");
+        assert!(e.enabled && e.visible);
+        assert_eq!(e.raw_type, None);
+        assert_eq!(e.raw_children_display, None);
+        assert_eq!(e.shortcut, None);
+        assert_eq!(e.disposition, None);
+        let icon = e.icon.unwrap();
+        assert!(icon.name.is_none() && icon.data.is_none());
+    }
+
+    /// La raíz de `GetLayout` llega ya partida en sus tres pedazos (id, props,
+    /// hijos), por un camino distinto al de cada nodo: hay que leerla igual, con
+    /// sus hijos y la marca del atajo ya sacada.
+    #[test]
+    fn parse_layout_lee_la_raiz_separada_y_baja_a_los_hijos() {
+        let mut props = HashMap::new();
+        props.insert(
+            "children-display".to_string(),
+            owned(Value::from("submenu")),
+        );
+
+        let mut child_props: HashMap<String, Value> = HashMap::new();
+        child_props.insert("label".to_string(), Value::from("_Salir"));
+        let child = owned(Value::from((2i32, child_props, Vec::<Value>::new())));
+
+        let root = parse_layout(0, &props, &[child]);
+        assert_eq!(root.id, 0);
+        assert_eq!(root.menu_type, "submenu");
+        let kids = root.children.expect("la raíz tiene su hijo");
+        assert_eq!(kids.len(), 1);
+        assert_eq!(kids[0].id, 2);
+        assert_eq!(kids[0].label, "Salir");
+    }
 }

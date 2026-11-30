@@ -758,4 +758,40 @@ mod tests {
         assert_eq!(items["d"].launcher, None);
         assert!(!forget_sender(&mut entries, ":1.8"));
     }
+
+    /// `count` es `x` en la especificación, pero hay aplicaciones que lo mandan
+    /// en otro ancho de entero. Se acepta el que entra en un `i64` y se ignora
+    /// el que no, en vez de quedarse con un número recortado.
+    #[test]
+    fn el_contador_llega_en_cualquier_entero() {
+        let count = |v: Value<'static>| {
+            let mut s = LauncherEntryState {
+                count_visible: true,
+                ..Default::default()
+            };
+            let p = props(vec![("count", v)]);
+            apply_update(&mut s, p.iter().map(|(k, vv)| (k.as_str(), &**vv)));
+            s.count
+        };
+        assert_eq!(count(Value::U32(9)), Some(9));
+        assert_eq!(count(Value::U16(9)), Some(9));
+        assert_eq!(count(Value::U8(9)), Some(9));
+        assert_eq!(count(Value::I16(9)), Some(9));
+        assert_eq!(count(Value::U64(9)), Some(9));
+        // Un u64 que no entra en i64 se ignora, no se recorta.
+        assert_eq!(count(Value::U64(u64::MAX)), None);
+    }
+
+    /// `progress` es `d`, pero una aplicación que sólo quiere decir «terminado»
+    /// a veces manda un entero (0 o 1): se toma como decimal igual.
+    #[test]
+    fn el_progreso_entero_se_toma_como_decimal() {
+        let mut state = LauncherEntryState {
+            progress_visible: true,
+            ..Default::default()
+        };
+        let p = props(vec![("progress", Value::I64(1))]);
+        apply_update(&mut state, p.iter().map(|(k, v)| (k.as_str(), &**v)));
+        assert_eq!(badge_of(&state).unwrap().progress, Some(1.0));
+    }
 }

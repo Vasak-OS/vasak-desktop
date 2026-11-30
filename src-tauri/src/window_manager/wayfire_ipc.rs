@@ -635,4 +635,137 @@ mod geometry_tests {
             "a string coordinate is a protocol change worth failing on"
         );
     }
+
+    /// Una vista completa como la que manda Wayfire 0.11, con las coordenadas en
+    /// coma flotante y todos los campos opcionales presentes: tiene que
+    /// deserializar y redondear los números al píxel.
+    #[test]
+    fn una_vista_completa_se_deserializa_con_sus_opcionales() {
+        let view: View = serde_json::from_str(
+            r#"{
+                "activated": true,
+                "app-id": "firefox",
+                "base-geometry": {"x":0.0,"y":0.0,"width":800.0,"height":600.0},
+                "bbox": {"x":1.0,"y":2.0,"width":800.0,"height":600.0},
+                "focusable": true,
+                "fullscreen": false,
+                "geometry": {"x":10.4,"y":38.0,"width":1920.0,"height":1042.0},
+                "id": 7.0,
+                "last-focus-timestamp": 123456.0,
+                "layer": "workspace",
+                "mapped": true,
+                "max-size": {"width":0.0,"height":0.0},
+                "min-size": {"width":1.0,"height":1.0},
+                "minimized": false,
+                "output-id": 1.0,
+                "output-name": "eDP-1",
+                "parent": -1.0,
+                "pid": 4321.0,
+                "role": "toplevel",
+                "sticky": false,
+                "tiled-edges": 0.0,
+                "title": "Inicio",
+                "type": "toplevel",
+                "wset-index": 2.0
+            }"#,
+        )
+        .expect("una vista completa de Wayfire 0.11 tiene que parsear");
+
+        assert_eq!(view.id, 7);
+        assert_eq!(view.app_id.as_deref(), Some("firefox"));
+        assert_eq!(view.geometry.as_ref().map(|g| g.x), Some(10)); // 10.4 → 10
+        assert_eq!(view.last_focus_timestamp, Some(123456));
+        assert_eq!(view.output_id, Some(1));
+        assert_eq!(view.parent, Some(-1));
+        assert_eq!(view.pid, Some(4321));
+        assert_eq!(view.min_size.as_ref().map(|s| s.width), Some(1));
+    }
+
+    /// Una vista mínima: Wayfire omite casi todos los campos. Los opcionales con
+    /// `#[serde(default)]` quedan en `None`, no rompen el parseo.
+    #[test]
+    fn una_vista_minima_deja_los_opcionales_en_none() {
+        let view: View = serde_json::from_str(r#"{"activated":false,"id":9}"#)
+            .expect("lo mínimo que identifica a una vista tiene que parsear");
+        assert_eq!(view.id, 9);
+        assert!(view.app_id.is_none());
+        assert!(view.last_focus_timestamp.is_none());
+        assert!(view.pid.is_none());
+        assert!(view.geometry.is_none());
+    }
+
+    /// Un opcional explícito en `null` es lo mismo que ausente, y un flotante se
+    /// redondea igual que en los campos obligatorios.
+    #[test]
+    fn un_opcional_acepta_null_y_redondea_un_flotante() {
+        let view: View =
+            serde_json::from_str(r#"{"activated":false,"id":1,"pid":null,"parent":12.6}"#)
+                .expect("null y flotante son válidos en un opcional");
+        assert!(view.pid.is_none());
+        assert_eq!(view.parent, Some(13)); // 12.6 → 13
+    }
+
+    /// Un opcional con un texto donde iría un número es un cambio de protocolo
+    /// que vale la pena rechazar, igual que en los obligatorios.
+    #[test]
+    fn un_opcional_con_texto_se_rechaza() {
+        assert!(
+            serde_json::from_str::<View>(r#"{"activated":false,"id":1,"pid":"x"}"#).is_err(),
+            "un pid de texto no es un número"
+        );
+    }
+
+    /// Una salida (`list-outputs`), con su geometría, su área de trabajo y su
+    /// cuadrícula de escritorios en coma flotante.
+    #[test]
+    fn una_salida_se_deserializa_con_su_workspace() {
+        let output: Output = serde_json::from_str(
+            r#"{
+                "geometry": {"x":0.0,"y":0.0,"width":1920.0,"height":1080.0},
+                "id": 1.0,
+                "name": "eDP-1",
+                "workarea": {"x":0.0,"y":38.0,"width":1920.0,"height":1042.0},
+                "workspace": {"grid_width":3.0,"grid_height":3.0,"x":1.0,"y":0.0},
+                "wset-index": 0.0
+            }"#,
+        )
+        .expect("una salida de Wayfire tiene que parsear");
+        assert_eq!(output.id, 1);
+        assert_eq!(output.name, "eDP-1");
+        assert_eq!(output.work_area.y, 38);
+        assert_eq!((output.workspace.grid_width, output.workspace.x), (3, 1));
+    }
+
+    #[test]
+    fn un_socket_de_verdad_se_reconoce_y_un_archivo_comun_no() {
+        // `is_usable_socket` distingue un socket de Unix de cualquier otra cosa:
+        // una ruta inexistente y un archivo común no sirven; uno que sí es un
+        // socket, sí.
+        let base = std::env::temp_dir();
+        let unico = format!("vsk-wayfire-ipc-test-{}", std::process::id());
+
+        let inexistente = base.join(format!("{unico}-nada"));
+        assert!(!is_usable_socket(&inexistente));
+
+        let archivo = base.join(format!("{unico}-archivo"));
+        std::fs::write(&archivo, b"no soy un socket").expect("escribir el archivo de prueba");
+        assert!(!is_usable_socket(&archivo));
+        let _ = std::fs::remove_file(&archivo);
+
+        let socket = base.join(format!("{unico}-socket"));
+        let _ = std::fs::remove_file(&socket);
+        let listener =
+            std::os::unix::net::UnixListener::bind(&socket).expect("crear el socket de prueba");
+        assert!(is_usable_socket(&socket));
+        drop(listener);
+        let _ = std::fs::remove_file(&socket);
+    }
+
+    #[test]
+    fn socket_candidates_no_entra_en_panico() {
+        // No fija el entorno (otras pruebas del crate corren a la vez y leen el
+        // suyo): sólo comprueba que armar la lista con el entorno presente no
+        // rompe. El contenido depende de la máquina.
+        let _ = socket_candidates();
+    }
 }

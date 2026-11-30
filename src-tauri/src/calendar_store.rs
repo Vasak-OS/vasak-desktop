@@ -757,6 +757,58 @@ mod tests {
         assert!(CALL_TIMEOUT > Duration::from_secs(120));
     }
 
+    /// Cada pedido nombra el método del almacén con el que lo llama el cliente
+    /// del plugin (`commands/calendar.rs`). Equivocar un nombre deja al tablero
+    /// pidiéndole al servicio un método que no existe.
+    #[test]
+    fn cada_pedido_nombra_su_metodo_del_almacen() {
+        assert_eq!(Request::Calendars.method(), "ListCalendars");
+        assert_eq!(Request::Tasks.method(), "ListTasks");
+        assert_eq!(
+            Request::Occurrences {
+                from: "a",
+                to: "b",
+                cursor: ""
+            }
+            .method(),
+            "ListOccurrences"
+        );
+        assert_eq!(
+            Request::Event {
+                event_id: "a/1",
+                occurrence_id: ""
+            }
+            .method(),
+            "GetEvent"
+        );
+    }
+
+    /// Cada forma de fallo se convierte en la respuesta que el tablero —y el
+    /// widget de tareas— saben dibujar. El `Failed` lleva su texto; los otros
+    /// dos no llevan nada.
+    #[test]
+    fn cada_fallo_se_convierte_en_la_respuesta_que_ve_la_persona() {
+        assert_eq!(
+            CalendarReply::from(Failure::Unavailable),
+            CalendarReply::Unavailable
+        );
+        assert_eq!(CalendarReply::from(Failure::Denied), CalendarReply::Denied);
+        assert_eq!(
+            CalendarReply::from(Failure::Failed("x".into())),
+            CalendarReply::Failed { detail: "x".into() }
+        );
+
+        assert_eq!(
+            TasksReply::from(Failure::Unavailable),
+            TasksReply::Unavailable
+        );
+        assert_eq!(TasksReply::from(Failure::Denied), TasksReply::Denied);
+        assert_eq!(
+            TasksReply::from(Failure::Failed("y".into())),
+            TasksReply::Failed { detail: "y".into() }
+        );
+    }
+
     // ── Los errores del plugin ─────────────────────────────────────────────
 
     fn store_error(name: Option<&str>, message: &str) -> StoreError {

@@ -89,3 +89,19 @@ trait DbusMenu {
     /// AboutToShow method
     fn about_to_show(&self, id: i32) -> zbus::Result<bool>;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `call_get_layout` deserializa la segunda parte de la respuesta con la
+    /// firma escrita a mano `"(ia{sv}av)"`. Esa cadena y los campos de
+    /// `DbusMenuLayout` tienen que decir lo mismo: reordenar un campo o cambiar
+    /// un tipo del struct no tocaría la cadena, y la lectura empezaría a fallar
+    /// en tiempo de ejecución contra cualquier aplicación, sin que nada avise al
+    /// compilar. Esto los ata.
+    #[test]
+    fn la_firma_del_layout_coincide_con_la_que_se_deserializa_a_mano() {
+        assert_eq!(DbusMenuLayout::signature().to_string(), "(ia{sv}av)");
+    }
+}

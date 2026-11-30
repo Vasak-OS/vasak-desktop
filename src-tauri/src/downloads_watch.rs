@@ -384,4 +384,37 @@ mod tests {
         // Una carpeta legible sin parciales sí es «vacío», distinto del fallo.
         assert_eq!(scan_partials(&carpeta.0), Some(vec![]));
     }
+
+    /// El comando `active_downloads` devuelve el último snapshot que gestionó el
+    /// vigía: es lo que la vista pide al montar, porque el bus de eventos no
+    /// reenvía lo que ya pasó. Se ejerce con un `AppHandle` de mentira, el mismo
+    /// que usa el resto del crate.
+    #[test]
+    fn active_downloads_devuelve_el_ultimo_snapshot_gestionado() {
+        use tauri::Manager;
+        let app = tauri::test::mock_app();
+        let snapshot = DownloadsSnapshot {
+            seq: 7,
+            items: vec![DownloadActivity {
+                id: "ubuntu.iso.crdownload".into(),
+                title: "ubuntu.iso".into(),
+                dir: "/descargas".into(),
+            }],
+        };
+        app.manage(ActiveDownloads(Mutex::new(snapshot.clone())));
+        assert_eq!(active_downloads(app.state::<ActiveDownloads>()), snapshot);
+    }
+
+    /// Sin descargas en curso el comando no falla: devuelve el snapshot vacío,
+    /// que es lo que hace que la cápsula no muestre nada.
+    #[test]
+    fn active_downloads_vacio_cuando_no_hay_nada_en_curso() {
+        use tauri::Manager;
+        let app = tauri::test::mock_app();
+        app.manage(ActiveDownloads::default());
+        assert_eq!(
+            active_downloads(app.state::<ActiveDownloads>()),
+            DownloadsSnapshot::default()
+        );
+    }
 }

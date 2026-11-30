@@ -70,4 +70,35 @@ mod tests {
         let result = CommandExecutor::run_with_timeout("echo", &["test"], Duration::from_secs(1));
         assert!(result.is_ok());
     }
+
+    #[test]
+    fn un_comando_que_no_termina_a_tiempo_da_command_timeout() {
+        // `sleep 5` no termina en 100 ms: el canal expira y se devuelve el error
+        // de timeout, no una salida a medias. Sin el camino de timeout, esto se
+        // colgaría cinco segundos.
+        let result = CommandExecutor::run_with_timeout("sleep", &["5"], Duration::from_millis(100));
+        assert!(
+            matches!(result, Err(VasakError::CommandTimeout { .. })),
+            "se esperaba CommandTimeout, llegó {result:?}"
+        );
+    }
+
+    #[test]
+    fn un_comando_que_falla_devuelve_error_con_su_stderr() {
+        // `false` termina con código distinto de cero: es un fallo del comando,
+        // no un éxito con salida vacía.
+        let result = CommandExecutor::run("false", &[]);
+        assert!(
+            matches!(result, Err(VasakError::Command(_))),
+            "se esperaba Command, llegó {result:?}"
+        );
+    }
+
+    #[test]
+    fn un_comando_inexistente_no_entra_en_panico() {
+        // Un binario que no existe no puede lanzarse: se devuelve un error, no
+        // un `unwrap` sobre el `Result` de `spawn`.
+        let result = CommandExecutor::run("vsk-no-existe-este-binario-zzz", &[]);
+        assert!(matches!(result, Err(VasakError::Command(_))));
+    }
 }
