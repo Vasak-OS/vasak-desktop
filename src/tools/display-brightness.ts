@@ -100,7 +100,7 @@ export function createLatestWriter<V>(write: (key: string, value: V) => Promise<
 			const value = pending.get(key) as V;
 			pending.delete(key);
 			try {
-				await write(key, value);
+				await write(key, value); // NOSONAR: las escrituras de una misma clave van en orden, una tras otra
 				failure = null;
 			} catch (error) {
 				failure = error;

@@ -7,7 +7,7 @@ import { computed, onMounted, ref } from 'vue';
 import { privacyInUse } from '@/services/core.service';
 import { toggleApplet } from '@/services/window.service';
 import { useOpenApplet } from '@/tools/composables/useOpenApplet';
-import { useEventListener } from '@/tools/event.listener';
+import { useSharedEvent } from '@/tools/event.bus';
 import { logWarning } from '@/utils/logger';
 
 /**
@@ -56,9 +56,9 @@ const apply = (state: PrivacyState | null | undefined) => {
 	screen.value = state?.pantalla ?? [];
 };
 
-useEventListener<PrivacyState>('privacidad-en-uso', (event) => {
+useSharedEvent<PrivacyState>('privacidad-en-uso', (payload) => {
 	announced.value = true;
-	apply(event.payload);
+	apply(payload);
 });
 
 onMounted(async () => {

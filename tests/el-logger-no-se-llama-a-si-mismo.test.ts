@@ -155,6 +155,20 @@ describe('el logger no se llama a sí mismo', () => {
 		expect(attempts).toBe(1);
 	});
 
+	test('un dato que no se puede serializar se reporta y no queda como rechazo suelto', async () => {
+		attempts = 0;
+		throughOriginalConsole.length = 0;
+		deliver = () => Promise.resolve();
+		const circular: Record<string, unknown> = {};
+		circular.self = circular;
+
+		logger.info('dato circular', circular);
+		await settle();
+
+		expect(throughOriginalConsole.some((line) => line.includes('[Logger]'))).toBe(true);
+		expect(attempts).toBe(0);
+	});
+
 	test('un envío que falla adentro del `invoke` tampoco se realimenta', async () => {
 		attempts = 0;
 		throughOriginalConsole.length = 0;
@@ -195,5 +209,20 @@ describe('el logger no se llama a sí mismo', () => {
 		await settle();
 
 		expect(attempts).toBe(2);
+	});
+
+	test('los métodos debug, info, warning y error envían y reportan un envío que falla', async () => {
+		attempts = 0;
+		throughOriginalConsole.length = 0;
+		deliver = () => Promise.reject(new Error('backend caído'));
+
+		logger.debug('uno');
+		logger.info('dos');
+		logger.warning('tres');
+		logger.error('cuatro');
+		await settle();
+
+		expect(attempts).toBe(4);
+		expect(throughOriginalConsole.filter((line) => line.includes('[Logger]'))).toHaveLength(4);
 	});
 });

@@ -18,6 +18,14 @@ import { rateLimited } from '@/utils/rate-limit';
  */
 export const GAIN_INTERVAL_MS = 34;
 
+async function setPreset(preset: string): Promise<void> {
+	try {
+		await invoke('equalizer_set_preset', { preset });
+	} catch (error) {
+		logError('[equalizer] no se pudo elegir el perfil:', error);
+	}
+}
+
 export function useEqualizer() {
 	const state = ref<EqualizerState>(missingEqualizer());
 
@@ -45,14 +53,6 @@ export function useEqualizer() {
 		next[band] = gain;
 		state.value = { ...state.value, gains: next, preset: 'custom', saved: false };
 		gains.push(band, gain);
-	}
-
-	async function setPreset(preset: string): Promise<void> {
-		try {
-			await invoke('equalizer_set_preset', { preset });
-		} catch (error) {
-			logError('[equalizer] no se pudo elegir el perfil:', error);
-		}
 	}
 
 	onUnmounted(() => gains.flush());

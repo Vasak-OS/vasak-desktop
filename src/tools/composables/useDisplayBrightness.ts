@@ -114,6 +114,16 @@ function unsubscribe(): void {
 	stopShown = null;
 }
 
+/** Lo que muestra el deslizador: el borrador si hay uno, y si no, el informe. */
+function percentOf(monitor: MonitorBrightness): number {
+	return drafts.value[monitorKey(monitor)] ?? monitor.percent;
+}
+
+/** Arrastrando: se mueve el deslizador y no se escribe nada. */
+function preview(monitor: MonitorBrightness, percent: number): void {
+	drafts.value = { ...drafts.value, [monitorKey(monitor)]: percent };
+}
+
 export function useDisplayBrightness() {
 	onMounted(() => {
 		users += 1;
@@ -129,16 +139,6 @@ export function useDisplayBrightness() {
 	const primary = computed(() => primaryMonitor(report.value));
 	const ddc = computed(() => report.value?.ddc ?? null);
 	const loaded = computed(() => report.value !== null);
-
-	/** Lo que muestra el deslizador: el borrador si hay uno, y si no, el informe. */
-	function percentOf(monitor: MonitorBrightness): number {
-		return drafts.value[monitorKey(monitor)] ?? monitor.percent;
-	}
-
-	/** Arrastrando: se mueve el deslizador y no se escribe nada. */
-	function preview(monitor: MonitorBrightness, percent: number): void {
-		drafts.value = { ...drafts.value, [monitorKey(monitor)]: percent };
-	}
 
 	/** Al soltar (o con el teclado): se escribe, y sólo en ese monitor. */
 	async function commit(monitor: MonitorBrightness, percent: number): Promise<void> {

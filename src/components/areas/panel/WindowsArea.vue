@@ -67,7 +67,7 @@ const applyDelta = (delta: WindowDelta): void => {
 		}
 	} catch (error) {
 		logError('[Windows] Error applying delta, falling back to full refetch:', error);
-		refreshWindows();
+		void refreshWindows();
 	}
 };
 

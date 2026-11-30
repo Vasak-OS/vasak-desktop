@@ -85,7 +85,7 @@ async function cargarTraducciones(): Promise<void> {
 				);
 				if (intento === MAX_INTENTOS - 1) return;
 				const espera = Math.min(ESPERA_BASE_MS * 2 ** intento, ESPERA_MAX_MS);
-				await new Promise((resolve) => setTimeout(resolve, espera));
+				await new Promise((resolve) => setTimeout(resolve, espera)); // NOSONAR: la espera entre reintentos es secuencial a propósito
 			}
 		}
 	};

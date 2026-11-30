@@ -27,6 +27,7 @@ import {
 	prepareMenuSearch,
 	type SearchFocusAttempt,
 } from '@/tools/menu-search-focus';
+import { logError } from '@/utils/logger';
 
 /**
  * El menú de aplicaciones.
@@ -115,9 +116,11 @@ onMounted(() => {
 	// La superficie se esconde en vez de destruirse, así que no se rearma —ni se
 	// vuelve a pedir— en cada apertura. El backend avisa cuando se instala o se
 	// quita una aplicación.
-	listen('menu-items-changed', () => controller.setMenu()).then((fn) => {
-		unlistenMenuChanged = fn;
-	});
+	listen('menu-items-changed', () => controller.setMenu())
+		.then((fn) => {
+			unlistenMenuChanged = fn;
+		})
+		.catch((error) => logError('No se pudo escuchar menu-items-changed:', error));
 	document.addEventListener('keydown', onKeydown);
 });
 
@@ -163,7 +166,9 @@ const onKeydown = (event: KeyboardEvent) => {
 
 	const app = list[action.index];
 	if (app?.path) {
-		openApp({ path: app.path });
+		openApp({ path: app.path }).catch((error) =>
+			logError('No se pudo abrir la aplicación:', error)
+		);
 		void dismissMenu();
 	}
 };

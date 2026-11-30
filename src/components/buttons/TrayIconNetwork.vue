@@ -75,7 +75,8 @@ const networkLabel = computed(() => {
 		return '';
 	const { ssid, name } = networkState.value;
 	const known = (value: string) => Boolean(value) && value !== 'Unknown';
-	return known(ssid) ? ssid : known(name) ? name : '';
+	if (known(ssid)) return ssid;
+	return known(name) ? name : '';
 });
 
 const getCurrentNetwork = async () => {

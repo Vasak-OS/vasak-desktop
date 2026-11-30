@@ -37,8 +37,10 @@ export function trayMenuRows(
 		} else if (item.type === 'submenu' || item.children?.length) {
 			// Un submenú es un título aunque venga vacío: no es una acción. Mismo
 			// criterio que `is_submenu` en `commands/tray.rs`.
-			rows.push({ kind: 'caption', item, depth });
-			rows.push(...trayMenuRows(item.children, depth + 1, item.enabled));
+			rows.push(
+				{ kind: 'caption', item, depth },
+				...trayMenuRows(item.children, depth + 1, item.enabled)
+			);
 		} else {
 			rows.push({ kind: 'item', item, depth });
 		}
@@ -70,13 +72,11 @@ export function menuFocusTarget(
 		case 'Home':
 			return candidates[0];
 		case 'End':
-			return candidates[candidates.length - 1];
+			return candidates.at(-1) ?? null;
 		case 'ArrowDown':
 			return candidates.find((index) => index > from) ?? candidates[0];
 		case 'ArrowUp':
-			return (
-				[...candidates].reverse().find((index) => index < from) ?? candidates[candidates.length - 1]
-			);
+			return [...candidates].reverse().find((index) => index < from) ?? candidates.at(-1) ?? null;
 		default:
 			return null;
 	}
@@ -130,7 +130,9 @@ export function entryRole(item: TrayMenu): {
 	if (toggle.kind === 'radio') {
 		return { role: 'menuitemradio', checked: toggle.state === 'on' ? 'true' : 'false' };
 	}
-	const checked = toggle.state === 'on' ? 'true' : toggle.state === 'off' ? 'false' : 'mixed';
+	let checked: 'true' | 'false' | 'mixed' = 'mixed';
+	if (toggle.state === 'on') checked = 'true';
+	else if (toggle.state === 'off') checked = 'false';
 	return { role: 'menuitemcheckbox', checked };
 }
 
