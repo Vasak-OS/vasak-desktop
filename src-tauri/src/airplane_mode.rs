@@ -846,6 +846,68 @@ mod tests {
         task.abort();
     }
 
+    #[test]
+    fn un_change_all_leido_se_reconoce_pero_no_toca_las_radios() {
+        // El kernel no entrega `CHANGE_ALL` por lectura (los convierte en
+        // `CHANGE`), pero si apareciera se parsea y `apply_event` lo ignora, sin
+        // inventar ni borrar radios.
+        let mut bytes = 0u32.to_ne_bytes().to_vec();
+        bytes.extend([TYPE_ALL, Op::ChangeAll as u8, 1, 0]);
+        let parsed = RfkillEvent::parse(&bytes).expect("CHANGE_ALL es una op válida");
+        assert_eq!(parsed.op, Op::ChangeAll);
+
+        let mut radios = Radios::from([(5, radio(TYPE_WLAN, false))]);
+        apply_event(&mut radios, &parsed);
+        assert_eq!(
+            radios,
+            Radios::from([(5, radio(TYPE_WLAN, false))]),
+            "un CHANGE_ALL leído no cambia la cuenta de radios"
+        );
+    }
+
+    /// Cuando el otro extremo del dispositivo se cierra, el seguimiento lee fin
+    /// de archivo (`Ok(0)`) y termina limpio, sin quedar girando. Va sobre un
+    /// par de sockets de flujo: a diferencia de un datagrama, cerrar el otro
+    /// extremo sí entrega el fin de archivo que `drain` espera.
+    #[tokio::test]
+    async fn el_seguimiento_termina_cuando_se_cierra_el_dispositivo() {
+        use std::io::Write as _;
+        use std::os::unix::net::UnixStream;
+
+        let (mut kernel_side, ours) = UnixStream::pair().unwrap();
+        ours.set_nonblocking(true).unwrap();
+        let file = File::from(OwnedFd::from(ours));
+        let mirror = std::sync::Arc::new(Mirror::new());
+        mirror.reset(true);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let task = {
+            let mirror = mirror.clone();
+            tokio::spawn(async move {
+                follow(file, &mirror, move |state| {
+                    let _ = tx.send(state);
+                })
+                .await
+            })
+        };
+
+        kernel_side
+            .write_all(&event(0, TYPE_WLAN, Op::Add, false, false).encode())
+            .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("llega la primera tanda")
+            .unwrap();
+
+        // El dispositivo se cierra: el seguimiento tiene que volver `Ok(())`.
+        drop(kernel_side);
+        let finished = tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("el seguimiento termina al cerrarse el dispositivo")
+            .expect("la tarea no entra en pánico");
+        assert!(finished.is_ok(), "termina limpio, no con error");
+    }
+
     /// Medición, a mano y con el dispositivo de verdad: `cargo test --lib
     /// airplane_mode::tests::medir -- --ignored --nocapture`. En reposo, el
     /// seguimiento avisa una vez (las radios al abrir) y no vuelve a leer; y

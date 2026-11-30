@@ -287,4 +287,50 @@ mod tests {
         assert_eq!(IDLE_THRESHOLD, Duration::from_secs(180));
         assert!(IDLE_THRESHOLD < Duration::from_secs(300));
     }
+
+    #[test]
+    fn se_reconoce_cada_programa_de_bloqueo_de_la_lista() {
+        // Los cinco nombres de `comm`, tal como el núcleo los entrega (los
+        // cortos sin cortar, el de VasakOS cortado a 15).
+        for locker in [
+            "vasak-lock-scre",
+            "gtklock",
+            "swaylock",
+            "hyprlock",
+            "waylock",
+        ] {
+            assert!(is_locker(locker), "{locker} es un programa de bloqueo");
+        }
+        // El nombre completo del de VasakOS **no** aparece en `comm`: el núcleo
+        // siempre lo corta a 15, así que compararlo entero nunca acierta.
+        assert!(
+            !is_locker("vasak-lock-screen"),
+            "`comm` nunca trae el nombre completo"
+        );
+        // Un programa que apenas comparte el prefijo tampoco cuenta.
+        assert!(!is_locker("swaylockd"));
+        assert!(!is_locker("gtk"));
+    }
+
+    #[test]
+    fn un_comm_ilegible_no_bloquea_ni_rompe() {
+        let proc = TempDir::new("comm-ilegible");
+
+        // Un pid cuyo `comm` es un directorio: `read_to_string` falla. No tiene
+        // que entrar en pánico ni contar como bloqueo.
+        fs::create_dir_all(proc.0.join("100").join("comm")).expect("se crea");
+        assert!(
+            !screen_locked_in(&proc.0),
+            "un comm que no se puede leer no bloquea"
+        );
+
+        // Con un programa de bloqueo de verdad al lado, se lo encuentra igual
+        // pese al pid ilegible.
+        fs::create_dir_all(proc.0.join("200")).expect("se crea");
+        fs::write(proc.0.join("200/comm"), "gtklock\n").expect("se escribe");
+        assert!(
+            screen_locked_in(&proc.0),
+            "el pid ilegible no tapa al bloqueador que sí está"
+        );
+    }
 }
