@@ -112,7 +112,9 @@ const onLeave = () => {
 let unlistenMenuChanged: UnlistenFn | undefined;
 
 onMounted(() => {
-	controller.setMenu();
+	// `void`: setMenu atrapa sus propios errores (logError) y no hay nada que
+	// esperar en el montaje; dejar la promesa suelta es lo que marcaba S9383.
+	void controller.setMenu();
 	// La superficie se esconde en vez de destruirse, así que no se rearma —ni se
 	// vuelve a pedir— en cada apertura. El backend avisa cuando se instala o se
 	// quita una aplicación.

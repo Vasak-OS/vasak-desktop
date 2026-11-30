@@ -62,7 +62,9 @@ async function clearAll(): Promise<void> {
 }
 
 // Primer montaje (se abre por primera vez) y cada apertura posterior.
-void refresh();
+// fire-and-forget a propósito: un top-level await obligaría a envolver la vista
+// en <Suspense> y bloquearía el primer dibujo.
+void refresh(); // NOSONAR
 useSharedEvent('window-shown', () => {
 	filter.value = '';
 	void refresh();

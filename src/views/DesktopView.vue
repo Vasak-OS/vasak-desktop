@@ -312,12 +312,16 @@ onMounted(async () => {
 	// Se guarda cada handle apenas su listen resuelve: si el segundo rechaza o
 	// el componente se desmonta mientras se espera, el primero igual queda
 	// registrado para que la limpieza lo libere.
+	// Los dos push NO se pueden unir en uno: unirlos (`push(await a, await b)`)
+	// evaluaría los dos await antes de guardar nada, y si el segundo rechaza o
+	// el componente se desmonta en el medio se pierde el handle del primero. Se
+	// guarda cada uno apenas su listen resuelve.
 	playbackListeners.push(
 		await listen<{ state?: string }>('battery-update', (event) => {
 			onBattery.value = event.payload?.state === 'Discharging';
 		})
 	);
-	playbackListeners.push(
+	playbackListeners.push( // NOSONAR
 		await listen<boolean>('wallpaper-playback', (event) => {
 			pausedFromOutside.value = event.payload === false;
 		})
