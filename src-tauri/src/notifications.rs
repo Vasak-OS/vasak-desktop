@@ -157,17 +157,24 @@ pub async fn invoke_action(id: u32, action_key: String) -> Result<(), String> {
     Ok(())
 }
 
+/// El nombre de la urgencia que manda el frontend al `urgency` de la
+/// especificación freedesktop: 0 baja, 1 normal, 2 crítica. Cualquier otra cosa
+/// —incluida la ausencia— es normal.
+fn urgency_to_u8(urgency: Option<&str>) -> u8 {
+    match urgency {
+        Some("low") => 0,
+        Some("critical") => 2,
+        _ => 1,
+    }
+}
+
 pub async fn send_system_notification(
     summary: String,
     body: Option<String>,
     urgency: Option<String>,
 ) -> Result<String, String> {
     let conn = connection().await?;
-    let urgency_u8: u8 = match urgency.as_deref() {
-        Some("low") => 0,
-        Some("critical") => 2,
-        _ => 1,
-    };
+    let urgency_u8 = urgency_to_u8(urgency.as_deref());
     let mut hints: HashMap<&str, Value> = HashMap::new();
     hints.insert("urgency", Value::U8(urgency_u8));
     let actions: Vec<&str> = Vec::new();
@@ -298,5 +305,61 @@ mod tests {
 
         assert_eq!(json["action"], "snapshot");
         assert_eq!(json["items"].as_array().map(Vec::len), Some(0));
+    }
+
+    fn flare(urgency: u8) -> FlareNotification {
+        FlareNotification {
+            id: 42,
+            notif_id: 7,
+            app_name: "Telegram".into(),
+            app_icon: "telegram".into(),
+            summary: "Hola".into(),
+            body: "mundo".into(),
+            urgency,
+            actions: vec!["default".into(), "Abrir".into()],
+            created_at: 1_700_000_000,
+            read: true,
+        }
+    }
+
+    /// El demonio y el frontend hablan de campos distintos: `id` es `i64` allá y
+    /// `u32` acá, `created_at` pasa a `timestamp`, `read` a `seen`. Un error en
+    /// el mapeo no rompe nada visible —la notificación aparece, con el dato
+    /// cambiado— así que la única red es esta.
+    #[test]
+    fn el_mapeo_lleva_cada_campo_a_su_lugar() {
+        let n = map(flare(1));
+        assert_eq!(n.id, 42);
+        assert_eq!(n.app_name, "Telegram");
+        assert_eq!(n.app_icon, "telegram");
+        assert_eq!(n.summary, "Hola");
+        assert_eq!(n.body, "mundo");
+        assert_eq!(n.timestamp, 1_700_000_000);
+        assert!(n.seen);
+        assert_eq!(n.actions, vec!["default".to_string(), "Abrir".to_string()]);
+        assert!(n.hints.is_empty());
+    }
+
+    /// Los números de urgencia de freedesktop: 0 baja, 2 crítica, y cualquier
+    /// otra cosa —incluido el 1 normal y un valor que el demonio no debería
+    /// mandar— es normal, nunca un pánico.
+    #[test]
+    fn la_urgencia_numerica_se_traduce_y_lo_raro_cae_en_normal() {
+        assert_eq!(map(flare(0)).urgency, NotificationUrgency::Low);
+        assert_eq!(map(flare(1)).urgency, NotificationUrgency::Normal);
+        assert_eq!(map(flare(2)).urgency, NotificationUrgency::Critical);
+        assert_eq!(map(flare(99)).urgency, NotificationUrgency::Normal);
+    }
+
+    /// El camino de ida, al mandar una notificación: el nombre que elige el
+    /// frontend y el número de la especificación son el mismo contrato que el de
+    /// vuelta en [`map`], y lo desconocido vale normal.
+    #[test]
+    fn el_nombre_de_la_urgencia_se_lleva_a_su_numero() {
+        assert_eq!(urgency_to_u8(Some("low")), 0);
+        assert_eq!(urgency_to_u8(Some("critical")), 2);
+        assert_eq!(urgency_to_u8(Some("normal")), 1);
+        assert_eq!(urgency_to_u8(Some("urgentísimo")), 1);
+        assert_eq!(urgency_to_u8(None), 1);
     }
 }
