@@ -88,6 +88,6 @@ export function themeIconFor(pkg: string): string | null {
  */
 export function initialFor(label: string, pkg: string): string {
 	const source = /\p{Letter}|\p{Number}/u.test(label) ? label : pkg;
-	const match = source.match(/\p{Letter}|\p{Number}/u);
+	const match = /\p{Letter}|\p{Number}/u.exec(source);
 	return (match?.[0] ?? '?').toLocaleUpperCase();
 }

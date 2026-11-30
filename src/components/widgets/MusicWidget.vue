@@ -187,7 +187,7 @@ onMounted(async () => {
 	await initIcons();
 	await initMusicInfo();
 	await loadPlayers();
-	listen('dbus-status', (event: any) => {
+	await listen('dbus-status', (event: any) => {
 		const payload = event.payload;
 		if (payload.service === 'music') {
 			dbusStatus.value = payload.status;
@@ -234,13 +234,13 @@ watch(
 <template>
   <!--
     Las mismas piezas que la tarjeta del panel, en la forma del widget. El marco
-    (fondo, blur, borde) lo pone el contenedor de widgets, igual para todos. Las
-    medidas van en unidades de contenedor —cqmin, el lado más chico— así que todo
+    (fondo, blur, borde) lo pone el contenedor de widgets, igual para cualquiera. Las
+    medidas van en unidades de contenedor —cqmin, el lado más chico— así que el conjunto
     acompaña el tamaño de la celda. Las secciones de abajo aparecen según el alto.
   -->
   <div ref="box" class="relative flex h-full w-full flex-col justify-center gap-[2cqmin] overflow-hidden p-[3cqmin]">
     <!-- La portada ampliada y desenfocada de fondo: el widget se tiñe de lo que
-         suena. Va detrás de todo y no recibe clics; el contenedor recorta las
+         suena. Va detrás del resto y no recibe clics; el contenedor recorta las
          esquinas. -->
     <img
       v-if="hasCover"

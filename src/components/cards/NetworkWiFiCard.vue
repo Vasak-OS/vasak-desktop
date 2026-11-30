@@ -196,7 +196,6 @@ const signalLevel = Math.min(4, Math.max(0, Math.ceil((props.signal_strength || 
         <PasswordField
           v-if="!showManageSaved || props.security_type === 'none'"
           v-model="password"
-          autocomplete="current-password"
           :placeholder="t('components.NetworkWiFiCard.passwordPlaceholder')"
           :ariaLabel="t('components.NetworkWiFiCard.passwordPlaceholder')"
           :disabled="connecting"

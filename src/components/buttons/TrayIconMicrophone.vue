@@ -5,14 +5,14 @@
 import { useI18n } from '@vasakgroup/tauri-plugin-i18n';
 import { TrayIconButton } from '@vasakgroup/vue-libvasak';
 import { ref } from 'vue';
-import { useEventListener } from '@/tools/event.listener';
+import { useSharedEvent } from '@/tools/event.bus';
 
 const { t } = useI18n();
 
 const micMuted = ref(false);
 
-useEventListener<{ active: boolean }>('mic-mute-changed', (event) => {
-	micMuted.value = event.payload.active;
+useSharedEvent<{ active: boolean }>('mic-mute-changed', (payload) => {
+	micMuted.value = payload.active;
 });
 </script>
 

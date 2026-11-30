@@ -64,7 +64,7 @@ class AnimationBudgetManager {
 	 * Uses a WeakMap to track pending reset timeouts per element, preventing stale
 	 * callbacks from resetting will-change after an animation restart.
 	 */
-	private resetTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+	private readonly resetTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
 
 	manageWillChange(element: HTMLElement, running: boolean): void {
 		const existing = this.resetTimers.get(element);

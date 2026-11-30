@@ -74,7 +74,7 @@ const onAnimationStart = (event: AnimationEvent) => {
 	animationBudget.manageWillChange(el, true);
 };
 
-const onAnimationEnd = (event: AnimationEvent) => {
+const onAnimationEnd = (event: AnimationEvent | TransitionEvent) => {
 	const el = event.target as HTMLElement;
 	animationBudget.manageWillChange(el, false);
 	animationBudget.releaseSlot();
@@ -85,11 +85,7 @@ const onTransitionStart = (event: TransitionEvent) => {
 	animationBudget.manageWillChange(el, true);
 };
 
-const onTransitionEnd = (event: TransitionEvent) => {
-	const el = event.target as HTMLElement;
-	animationBudget.manageWillChange(el, false);
-	animationBudget.releaseSlot();
-};
+const onTransitionEnd = onAnimationEnd;
 
 const refreshTrayItems = async (): Promise<void> => {
 	try {

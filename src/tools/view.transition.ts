@@ -49,7 +49,7 @@ class ViewTransitionGuard {
 
 		// Set 500ms force-complete timeout
 		this.transitionTimeout = setTimeout(() => {
-			this.forceComplete();
+			void this.forceComplete();
 		}, 500);
 
 		const transition = document.startViewTransition(updateFn) as unknown as ViewTransition;

@@ -5,14 +5,14 @@
 import { useI18n } from '@vasakgroup/tauri-plugin-i18n';
 import { TrayIconButton } from '@vasakgroup/vue-libvasak';
 import { ref } from 'vue';
-import { useEventListener } from '@/tools/event.listener';
+import { useSharedEvent } from '@/tools/event.bus';
 
 const { t } = useI18n();
 
 const capsLockOn = ref(false);
 
-useEventListener<{ active: boolean }>('caps-lock-changed', (event) => {
-	capsLockOn.value = event.payload.active;
+useSharedEvent<{ active: boolean }>('caps-lock-changed', (payload) => {
+	capsLockOn.value = payload.active;
 });
 </script>
 

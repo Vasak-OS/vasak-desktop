@@ -102,6 +102,6 @@ export const router = createRouter({
  * warming the cache so the component can render faster on mount.
  */
 router.beforeEach((to, _from, next) => {
-	ipcBatch.prefetch(to.path);
+	void ipcBatch.prefetch(to.path);
 	next();
 });

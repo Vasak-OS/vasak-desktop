@@ -31,7 +31,8 @@ const overlay = computed(() => overlayIcon(props.item));
 const name = computed(() => itemName(props.item));
 
 const initial = computed(() => {
-	const letter = name.value.match(/\p{L}|\p{N}/u) ?? props.item.service_name.match(/\p{L}|\p{N}/u);
+	const firstChar = /\p{L}|\p{N}/u;
+	const letter = firstChar.exec(name.value) ?? firstChar.exec(props.item.service_name);
 	return letter ? letter[0].toUpperCase() : '?';
 });
 </script>

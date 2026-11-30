@@ -30,7 +30,7 @@ const { launch, toggleFavoriteFor } = useAppLauncher();
  */
 const onContextMenu = (event: MouseEvent) => {
 	const target = (event.target as HTMLElement | null)?.closest('[data-fav-path]');
-	const path = target?.getAttribute('data-fav-path');
+	const path = (target as HTMLElement | null)?.dataset.favPath;
 	if (!path) return;
 	const app = props.apps.find((candidate) => candidate.path === path);
 	if (app) void toggleFavoriteFor(app, event);

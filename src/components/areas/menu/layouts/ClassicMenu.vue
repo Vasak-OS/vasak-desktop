@@ -53,6 +53,7 @@ const select = (key: string) => {
           v-for="([key, value]) in categories"
           :key="key"
           role="option"
+          :aria-selected="key === categorySelected"
           :icon="value.icon"
           :title="t(value.description)"
           :selected="key === categorySelected"
