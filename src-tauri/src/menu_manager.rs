@@ -198,6 +198,52 @@ pub fn get_menu() -> HashMap<String, CategoryInfo> {
     menu_from_dirs(&get_applications_dirs())
 }
 
+/// Una aplicación a partir de una entrada de directorio `.desktop`, o `None` si
+/// no corresponde mostrarla.
+///
+/// Sin el grupo `Desktop Entry` no hay aplicación que mostrar: antes el archivo
+/// entraba igual, con los campos vacíos. Y el nombre se reserva en `seen_names`
+/// recién después de comprobarlo. Una copia rota en el directorio del usuario no
+/// puede tapar la del sistema que sí sirve; una con `NoDisplay=true` sí la tapa,
+/// porque esconderla es justamente lo que pidió.
+fn parse_menu_entry(
+    entry: &fs::DirEntry,
+    locales: &[String],
+    seen_names: &mut HashSet<String>,
+) -> Option<AppEntry> {
+    let path_str = entry.path().into_os_string().into_string().ok()?;
+    if !path_str.ends_with(".desktop") {
+        return None;
+    }
+
+    let file_name = entry.file_name().into_string().ok()?;
+    if seen_names.contains(&file_name) {
+        return None;
+    }
+
+    let entry_data = parse_entry(&path_str).ok()?;
+    let desktop_entry = entry_data.section("Desktop Entry")?;
+
+    seen_names.insert(file_name);
+
+    if first_attr(desktop_entry, "NoDisplay").unwrap_or("false") == "true" {
+        return None;
+    }
+
+    let app_categories = first_attr(desktop_entry, "Categories").unwrap_or("");
+    let normalized_category = normalize_category(app_categories);
+
+    Some(AppEntry {
+        category: normalized_category,
+        name: localized_attr(desktop_entry, "Name", locales),
+        generic: localized_attr(desktop_entry, "GenericName", locales),
+        description: localized_attr(desktop_entry, "Comment", locales),
+        icon: first_attr(desktop_entry, "Icon").unwrap_or("").to_string(),
+        keywords: localized_attr(desktop_entry, "Keywords", locales),
+        path: path_str,
+    })
+}
+
 /// El menú armado a partir de estos directorios, en orden de prioridad: de cada
 /// nombre de archivo gana el primero que aparece.
 fn menu_from_dirs(dirs: &[std::path::PathBuf]) -> HashMap<String, CategoryInfo> {
@@ -220,66 +266,20 @@ fn menu_from_dirs(dirs: &[std::path::PathBuf]) -> HashMap<String, CategoryInfo> 
     }
 
     for apps_dir in dirs {
-        if let Ok(entries) = fs::read_dir(apps_dir) {
-            for entry in entries.flatten() {
-                let path_str = match entry.path().into_os_string().into_string() {
-                    Ok(p) => p,
-                    Err(_) => continue,
-                };
+        let Ok(entries) = fs::read_dir(apps_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Some(app_entry) = parse_menu_entry(&entry, &locales, &mut seen_names) else {
+                continue;
+            };
 
-                if !path_str.ends_with(".desktop") {
-                    continue;
-                }
+            if let Some(category_info) = menu_items.get_mut(&app_entry.category) {
+                category_info.apps.push(app_entry.clone());
+            }
 
-                let file_name = match entry.file_name().into_string() {
-                    Ok(n) => n,
-                    Err(_) => continue,
-                };
-
-                if seen_names.contains(&file_name) {
-                    continue;
-                }
-
-                if let Ok(entry_data) = parse_entry(&path_str) {
-                    // Sin el grupo `Desktop Entry` no hay aplicación que mostrar:
-                    // antes el archivo entraba igual, con los campos vacíos.
-                    //
-                    // Y el nombre se reserva recién después de comprobarlo. Una
-                    // copia rota en el directorio del usuario no puede tapar la
-                    // del sistema que sí sirve; una con `NoDisplay=true` sí la
-                    // tapa, porque esconderla es justamente lo que pidió.
-                    let Some(desktop_entry) = entry_data.section("Desktop Entry") else {
-                        continue;
-                    };
-
-                    seen_names.insert(file_name);
-
-                    if first_attr(desktop_entry, "NoDisplay").unwrap_or("false") == "true" {
-                        continue;
-                    }
-
-                    let app_categories = first_attr(desktop_entry, "Categories").unwrap_or("");
-                    let normalized_category = normalize_category(app_categories);
-                    let name = localized_attr(desktop_entry, "Name", &locales);
-
-                    let app_entry = AppEntry {
-                        category: normalized_category.clone(),
-                        name: name.clone(),
-                        generic: localized_attr(desktop_entry, "GenericName", &locales),
-                        description: localized_attr(desktop_entry, "Comment", &locales),
-                        icon: first_attr(desktop_entry, "Icon").unwrap_or("").to_string(),
-                        keywords: localized_attr(desktop_entry, "Keywords", &locales),
-                        path: path_str.clone(),
-                    };
-
-                    if let Some(category_info) = menu_items.get_mut(&normalized_category) {
-                        category_info.apps.push(app_entry.clone());
-                    }
-
-                    if let Some(all_category) = menu_items.get_mut("all") {
-                        all_category.apps.push(app_entry);
-                    }
-                }
+            if let Some(all_category) = menu_items.get_mut("all") {
+                all_category.apps.push(app_entry);
             }
         }
     }

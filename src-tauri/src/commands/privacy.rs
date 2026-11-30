@@ -17,8 +17,8 @@ pub async fn privacy_in_use(app: AppHandle) -> EnUso {
         return EnUso::default();
     };
 
-    let current = state.lock().await.clone();
-    current
+    let estado = state.lock().await;
+    estado.clone()
 }
 
 /// Corta una captura de pantalla en curso.
