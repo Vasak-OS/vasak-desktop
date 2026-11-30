@@ -138,7 +138,7 @@ function startResize(event: PointerEvent) {
 
 <template>
 	<!--
-	  El marcador va acá y no en cada llamada: todo `WidgetHost` **es** un
+	  El marcador va acá y no en cada llamada: cada `WidgetHost` **es** un
 	  puesto de widget, y `WidgetLayer` lo busca con `closest('[data-widget]')`
 	  para no empezar un arrastre del escritorio encima de uno. Puesto desde
 	  afuera dependía de que el atributo cayera al nodo raíz, que es justo lo

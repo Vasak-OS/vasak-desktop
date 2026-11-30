@@ -32,7 +32,7 @@ static BATTERY_DEVICE_PATH: Mutex<Option<String>> = Mutex::new(None);
 fn tomar<T>(candado: &Mutex<T>) -> MutexGuard<'_, T> {
     candado
         .lock()
-        .unwrap_or_else(|envenenado| envenenado.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[async_trait]

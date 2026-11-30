@@ -103,7 +103,7 @@ describe('los `device-added` suman en vivo mientras el escaneo está abierto', (
 		// controlador— los `device-added` del streaming nunca llegan a la lista,
 		// y el agregado en vivo que se prueba abajo quedaría colgado del vacío.
 		expect(AREA).toContain("useSharedEvent('bluetooth-change', handleBluetoothChange)");
-		expect(AREA).toMatch(/const handleBluetoothChange = async[\s\S]*?applyBluetoothChange\(/);
+		expect(AREA).toMatch(/const handleBluetoothChange = (async )?\(payload[\s\S]*?applyBluetoothChange\(/);
 	});
 
 	const state = (): BluetoothStateRefs => ({

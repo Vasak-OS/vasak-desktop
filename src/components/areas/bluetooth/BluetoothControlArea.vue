@@ -35,7 +35,6 @@ const connectedDevices = ref<any[]>([]);
 const availableDevices = ref<any[]>([]);
 const isTogglingBluetooth = ref(false);
 const defaultAdapter = ref<AdapterInfo | null>(null);
-const connectedDevicesCount = ref(0);
 const loading = ref(true);
 /**
  * Hay un escaneo ABIERTO. No es el cronómetro de antes: se enciende al empezar
@@ -58,8 +57,9 @@ const toggleBT = async () => {
 };
 
 const isBluetoothOn = computed(() => defaultAdapter.value?.powered);
+const connectedDevicesCount = computed(() => connectedDevices.value.length);
 
-const handleBluetoothChange = async (payload: any) => {
+const handleBluetoothChange = (payload: any) => {
 	applyBluetoothChange(payload, {
 		availableDevices,
 		connectedDevices,
@@ -73,7 +73,6 @@ const refreshDevices = async () => {
 	try {
 		connectedDevices.value = await getConnectedDevices(defaultAdapter.value.path);
 		availableDevices.value = await getAvailableDevices(defaultAdapter.value.path);
-		connectedDevicesCount.value = connectedDevices.value.length;
 	} catch (e) {
 		console.error('Error refreshing devices:', e);
 		connectedDevices.value = [];
@@ -112,7 +111,6 @@ const stopScanning = async () => {
 };
 
 const bluetoothIcon = computed(() => {
-	connectedDevicesCount.value = connectedDevices.value.length;
 	return resolveBluetoothIconName(isBluetoothOn.value, connectedDevicesCount.value);
 });
 

@@ -172,7 +172,7 @@ fn find_caps_devices() -> Vec<std::path::PathBuf> {
         let ruta = entrada.path();
         let es_evento = ruta
             .file_name()
-            .and_then(|nombre| nombre.to_str())
+            .and_then(std::ffi::OsStr::to_str)
             .is_some_and(|nombre| nombre.starts_with("event"));
 
         if !es_evento {

@@ -85,7 +85,7 @@ const { t } = useI18n();
         />
       </span>
 
-      <!-- La manija va abajo a la derecha, que es donde la busca todo el mundo. -->
+      <!-- La manija va abajo a la derecha, que es donde la busca cualquiera. -->
       <div
         class="absolute -bottom-1 -right-1 h-5 w-5 cursor-nwse-resize rounded-tl-corner-m border-b-2 border-r-2 border-primary bg-ui-float"
         data-resize-handle

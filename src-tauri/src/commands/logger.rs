@@ -17,30 +17,28 @@ pub fn get_log_file_path() -> String {
 /// Comando para leer el contenido del archivo de log
 #[tauri::command]
 pub async fn read_log_file() -> Result<String, String> {
-    use std::fs;
-    
     let log_path = logger::get_log_file_path();
-    
-    fs::read_to_string(&log_path)
+
+    tokio::fs::read_to_string(&log_path)
+        .await
         .map_err(|e| format!("Error al leer el archivo de log: {}", e))
 }
 
 /// Comando para obtener las últimas N líneas del log
 #[tauri::command]
 pub async fn get_last_log_lines(lines: usize) -> Result<Vec<String>, String> {
-    use std::fs;
-    
     let log_path = logger::get_log_file_path();
-    
-    let content = fs::read_to_string(&log_path)
+
+    let content = tokio::fs::read_to_string(&log_path)
+        .await
         .map_err(|e| format!("Error al leer el archivo de log: {}", e))?;
-    
-    let all_lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
+
+    let all_lines: Vec<String> = content.lines().map(str::to_string).collect();
     let start = if all_lines.len() > lines {
         all_lines.len() - lines
     } else {
         0
     };
-    
+
     Ok(all_lines[start..].to_vec())
 }

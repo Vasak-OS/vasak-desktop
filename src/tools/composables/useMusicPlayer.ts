@@ -34,6 +34,10 @@ function emptyInfo(): MusicInfo {
 	};
 }
 
+function isValidBusName(name: string): boolean {
+	return name.startsWith(':') ? name.length >= 4 : name.startsWith('org.mpris.MediaPlayer2.');
+}
+
 export function useMusicPlayer() {
 	const musicInfo = ref<MusicInfo>(emptyInfo());
 	const imgSrc = ref('');
@@ -59,10 +63,6 @@ export function useMusicPlayer() {
 		() => String(musicInfo.value?.status || '').toLowerCase() === 'playing'
 	);
 
-	function isValidBusName(name: string): boolean {
-		return name.startsWith(':') ? name.length >= 4 : name.startsWith('org.mpris.MediaPlayer2.');
-	}
-
 	async function sendCommand(cmd: string, extra: Record<string, unknown> = {}): Promise<void> {
 		const player = musicInfo.value?.player || '';
 		if (!isValidBusName(player)) {
@@ -77,21 +77,21 @@ export function useMusicPlayer() {
 
 	function onPrev(): void {
 		if (!musicInfo.value.canGoPrevious) return;
-		sendCommand('music_previous_track');
+		void sendCommand('music_previous_track');
 	}
 	function onNext(): void {
 		if (!musicInfo.value.canGoNext) return;
-		sendCommand('music_next_track');
+		void sendCommand('music_next_track');
 	}
 	function onPlayPause(): void {
-		sendCommand('music_play_pause');
+		void sendCommand('music_play_pause');
 	}
 	function onStop(): void {
-		sendCommand('music_stop');
+		void sendCommand('music_stop');
 	}
 	function onRaise(): void {
 		if (!musicInfo.value.canRaise) return;
-		sendCommand('music_raise');
+		void sendCommand('music_raise');
 	}
 
 	/**
@@ -107,27 +107,27 @@ export function useMusicPlayer() {
 		musicInfo.value.position = target;
 		positionBase.value = target;
 		positionAt.value = Date.now();
-		sendCommand('music_set_position', { position: target });
+		void sendCommand('music_set_position', { position: target });
 	}
 
 	function onVolume(volume: number): void {
 		if (musicInfo.value.volume === null) return;
 		musicInfo.value.volume = volume;
-		sendCommand('music_set_volume', { volume });
+		void sendCommand('music_set_volume', { volume });
 	}
 
 	function onShuffle(): void {
 		if (musicInfo.value.shuffle === null) return;
 		const wanted = !musicInfo.value.shuffle;
 		musicInfo.value.shuffle = wanted;
-		sendCommand('music_set_shuffle', { shuffle: wanted });
+		void sendCommand('music_set_shuffle', { shuffle: wanted });
 	}
 
 	function onLoop(): void {
 		if (musicInfo.value.loopStatus === null) return;
 		const wanted = nextLoop(musicInfo.value.loopStatus);
 		musicInfo.value.loopStatus = wanted;
-		sendCommand('music_set_loop', { status: wanted });
+		void sendCommand('music_set_loop', { status: wanted });
 	}
 
 	/** La lista de reproductores, para el selector. */

@@ -1,13 +1,13 @@
+use crate::logger::{log_error, log_info};
+use crate::structs::CachedWindowList;
 use crate::window_manager;
 use crate::window_manager::delta::WindowDelta;
 use crate::window_manager::{WindowInfo, WindowManagerBackend};
-use crate::structs::CachedWindowList;
-use crate::logger::{log_info, log_error};
-use window_manager::WindowManager;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
+use window_manager::WindowManager;
 
 /// Debounce window for coalescing rapid sequential changes (50ms).
 const DEBOUNCE_MS: u64 = 50;
@@ -36,7 +36,9 @@ fn emit_if_changed(
     // emission per change: whoever claims it first leaves the other computing
     // against the new snapshot, which yields no delta.
     let claimed = {
-        let mut state = emitted.write().unwrap_or_else(|e| e.into_inner());
+        let mut state = emitted
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         let Some(delta) = WindowDelta::compute(&state.snapshot, windows) else {
             return;
@@ -72,7 +74,9 @@ pub fn setup_windows_monitoring(
     let (tx, rx) = channel();
 
     {
-        let mut wm = window_manager.write().unwrap_or_else(|error| error.into_inner());
+        let mut wm = window_manager
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         wm.backend.setup_event_monitoring(tx)?;
         log_info("Monitoreo de eventos de ventanas establecido");
     }

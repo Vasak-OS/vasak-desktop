@@ -62,10 +62,10 @@ async function clearAll(): Promise<void> {
 }
 
 // Primer montaje (se abre por primera vez) y cada apertura posterior.
-refresh();
+void refresh();
 useSharedEvent('window-shown', () => {
 	filter.value = '';
-	refresh();
+	void refresh();
 });
 </script>
 

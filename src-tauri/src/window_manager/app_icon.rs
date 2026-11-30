@@ -173,13 +173,13 @@ fn lookup_in(
 
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("desktop") {
+            if path.extension().and_then(std::ffi::OsStr::to_str) != Some("desktop") {
                 continue;
             }
 
             let same_stem = path
                 .file_stem()
-                .and_then(|stem| stem.to_str())
+                .and_then(std::ffi::OsStr::to_str)
                 .is_some_and(|stem| stem.eq_ignore_ascii_case(app_id));
 
             let parsed = match parse_entry(&path) {

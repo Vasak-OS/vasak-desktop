@@ -172,10 +172,7 @@ impl PipeWireMonitor {
                         let registry = unsafe { &*registry_ptr };
 
                         if let Ok(node) = registry.bind::<pipewire::node::Node>(global) {
-                            use pipewire::spa::{
-                                param::ParamType, pod::deserialize::PodDeserializer, pod::Value,
-                                sys,
-                            };
+                            use pipewire::spa::param::ParamType;
 
                             let tx = state_tx_clone.clone();
 
@@ -186,45 +183,7 @@ impl PipeWireMonitor {
                             let listener = node
                                 .add_listener_local()
                                 .param(move |_seq, id, _index, _next, param| {
-                                    if id == ParamType::Props {
-                                        if let Some(pod) = param {
-                                            if let Ok((_, Value::Object(obj))) =
-                                                PodDeserializer::deserialize_any_from(
-                                                    pod.as_bytes(),
-                                                )
-                                            {
-                                                let mut volume: Option<f64> = None;
-                                                let mut muted: Option<bool> = None;
-
-                                                for prop in &obj.properties {
-                                                    match prop.key {
-                                                        sys::SPA_PROP_volume => {
-                                                            if let Value::Float(vol) = prop.value {
-                                                                volume = Some(vol as f64);
-                                                            }
-                                                        }
-                                                        sys::SPA_PROP_mute => {
-                                                            if let Value::Bool(m) = prop.value {
-                                                                muted = Some(m);
-                                                            }
-                                                        }
-                                                        _ => {}
-                                                    }
-                                                }
-
-                                                if let Some(vol) = volume {
-                                                    let pct = (vol * 100.0).round() as i64;
-                                                    let info = VolumeInfo {
-                                                        current: pct.clamp(0, 100),
-                                                        min: 0,
-                                                        max: 100,
-                                                        is_muted: muted.unwrap_or(false),
-                                                    };
-                                                    let _ = tx.send(info);
-                                                }
-                                            }
-                                        }
-                                    }
+                                    apply_props_param(id, param, &tx)
                                 })
                                 .register();
 
@@ -264,6 +223,57 @@ impl Drop for PipeWireMonitor {
     fn drop(&mut self) {
         self._shutdown
             .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Procesa un evento `Props` de un nodo PipeWire: extrae volumen y silencio del
+/// pod y, si llegó el volumen, manda el `VolumeInfo` por el canal.
+#[cfg(feature = "pipewire-native")]
+fn apply_props_param(
+    id: pipewire::spa::param::ParamType,
+    param: Option<&pipewire::spa::pod::Pod>,
+    tx: &watch::Sender<VolumeInfo>,
+) {
+    use pipewire::spa::{param::ParamType, pod::deserialize::PodDeserializer, pod::Value, sys};
+
+    if id != ParamType::Props {
+        return;
+    }
+    let Some(pod) = param else {
+        return;
+    };
+    let Ok((_, Value::Object(obj))) = PodDeserializer::deserialize_any_from(pod.as_bytes()) else {
+        return;
+    };
+
+    let mut volume: Option<f64> = None;
+    let mut muted: Option<bool> = None;
+
+    for prop in &obj.properties {
+        match prop.key {
+            sys::SPA_PROP_volume => {
+                if let Value::Float(vol) = prop.value {
+                    volume = Some(vol as f64);
+                }
+            }
+            sys::SPA_PROP_mute => {
+                if let Value::Bool(m) = prop.value {
+                    muted = Some(m);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(vol) = volume {
+        let pct = (vol * 100.0).round() as i64;
+        let info = VolumeInfo {
+            current: pct.clamp(0, 100),
+            min: 0,
+            max: 100,
+            is_muted: muted.unwrap_or(false),
+        };
+        let _ = tx.send(info);
     }
 }
 
@@ -338,7 +348,6 @@ impl PwDumpMonitor {
         state_tx: watch::Sender<VolumeInfo>,
         mut ready: Option<oneshot::Sender<Result<(), PipeWireError>>>,
     ) {
-        use tokio::io::{AsyncBufReadExt, BufReader};
         use tokio::process::Command;
 
         loop {
@@ -383,62 +392,88 @@ impl PwDumpMonitor {
                 }
             };
 
-            // Un `pw-dump` nuevo vuelve a mandar el volcado entero: lo que se
-            // sabía del micrófono y del sink por omisión puede estar viejo.
-            crate::audio_input::reset();
-            let mut tracker = OutputTracker::default();
-            // Lo último que se mandó por el canal, para no despertar al applet
-            // cuando un sink ajeno se re-emite sin tocar el por omisión.
-            let mut last_sent: Option<VolumeInfo> = None;
-
-            let reader = BufReader::new(stdout);
-            let mut lines = reader.lines();
-            let mut json_buffer = String::new();
-            let mut bracket_depth: i32 = 0;
-
-            // Read JSON objects from pw-dump output
-            while let Ok(Some(line)) = lines.next_line().await {
-                // pw-dump outputs JSON arrays of objects. Track bracket depth
-                // to know when we have a complete JSON fragment.
-                for ch in line.chars() {
-                    match ch {
-                        '[' | '{' => bracket_depth += 1,
-                        ']' | '}' => bracket_depth -= 1,
-                        _ => {}
-                    }
-                }
-
-                json_buffer.push_str(&line);
-                json_buffer.push('\n');
-
-                // When brackets are balanced, we have a complete JSON chunk
-                if bracket_depth == 0 && !json_buffer.trim().is_empty() {
-                    // Se lee una sola vez y lo usan el volumen y el perfil de
-                    // los dispositivos Bluetooth (`bluetooth_audio_profile`),
-                    // que sale del mismo flujo sin sumar procesos.
-                    if let Ok(batch) = serde_json::from_str::<Value>(&json_buffer) {
-                        crate::bluetooth_audio_profile::ingest(&batch);
-                        // Y el micrófono (vasak-desktop#182), del mismo flujo.
-                        crate::audio_input::ingest(&batch);
-                        // El volumen de salida: sólo el sink por omisión, y sólo
-                        // cuando cambió. Un sink ajeno re-emitido (cambio de
-                        // pestaña, Discord) ya no mueve nada (vasak-desktop#231).
-                        tracker.ingest(&batch);
-                        if let Some(volume_info) = tracker.default_volume() {
-                            if last_sent.as_ref() != Some(&volume_info) {
-                                last_sent = Some(volume_info.clone());
-                                let _ = state_tx.send(volume_info);
-                            }
-                        }
-                    }
-                    json_buffer.clear();
-                }
-            }
+            read_pw_dump_stream(stdout, &state_tx).await;
 
             // pw-dump exited - wait before restarting
             log_info("PwDumpMonitor: pw-dump process exited, restarting in 2s");
             let _ = child.wait().await;
             tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+        }
+    }
+}
+
+/// Lee el flujo de un proceso `pw-dump --monitor`: reúne cada fragmento JSON
+/// completo y lo incorpora a los consumidores, mandando el volumen del sink por
+/// omisión por el canal cuando cambia. Vuelve cuando el proceso cierra su salida.
+async fn read_pw_dump_stream(
+    stdout: tokio::process::ChildStdout,
+    state_tx: &watch::Sender<VolumeInfo>,
+) {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    // Un `pw-dump` nuevo vuelve a mandar el volcado entero: lo que se sabía del
+    // micrófono y del sink por omisión puede estar viejo.
+    crate::audio_input::reset();
+    let mut tracker = OutputTracker::default();
+    // Lo último que se mandó por el canal, para no despertar al applet cuando un
+    // sink ajeno se re-emite sin tocar el por omisión.
+    let mut last_sent: Option<VolumeInfo> = None;
+
+    let reader = BufReader::new(stdout);
+    let mut lines = reader.lines();
+    let mut json_buffer = String::new();
+    let mut bracket_depth: i32 = 0;
+
+    // Read JSON objects from pw-dump output
+    while let Ok(Some(line)) = lines.next_line().await {
+        update_bracket_depth(&line, &mut bracket_depth);
+        json_buffer.push_str(&line);
+        json_buffer.push('\n');
+
+        // When brackets are balanced, we have a complete JSON chunk
+        if bracket_depth == 0 && !json_buffer.trim().is_empty() {
+            handle_pw_dump_batch(&json_buffer, &mut tracker, &mut last_sent, state_tx);
+            json_buffer.clear();
+        }
+    }
+}
+
+/// Ajusta la profundidad de corchetes/llaves con los que trae esta línea, para
+/// saber cuándo se completó un fragmento JSON de `pw-dump`.
+fn update_bracket_depth(line: &str, depth: &mut i32) {
+    for ch in line.chars() {
+        match ch {
+            '[' | '{' => *depth += 1,
+            ']' | '}' => *depth -= 1,
+            _ => {}
+        }
+    }
+}
+
+/// Incorpora un fragmento JSON completo de `pw-dump` y, si cambió, manda el
+/// volumen del sink por omisión por el canal.
+fn handle_pw_dump_batch(
+    json: &str,
+    tracker: &mut OutputTracker,
+    last_sent: &mut Option<VolumeInfo>,
+    state_tx: &watch::Sender<VolumeInfo>,
+) {
+    // Se lee una sola vez y lo usan el volumen y el perfil de los dispositivos
+    // Bluetooth (`bluetooth_audio_profile`), del mismo flujo sin sumar procesos.
+    let Ok(batch) = serde_json::from_str::<Value>(json) else {
+        return;
+    };
+    crate::bluetooth_audio_profile::ingest(&batch);
+    // Y el micrófono (vasak-desktop#182), del mismo flujo.
+    crate::audio_input::ingest(&batch);
+    // El volumen de salida: sólo el sink por omisión, y sólo cuando cambió. Un
+    // sink ajeno re-emitido (cambio de pestaña, Discord) ya no mueve nada
+    // (vasak-desktop#231).
+    tracker.ingest(&batch);
+    if let Some(volume_info) = tracker.default_volume() {
+        if last_sent.as_ref() != Some(&volume_info) {
+            *last_sent = Some(volume_info.clone());
+            let _ = state_tx.send(volume_info);
         }
     }
 }

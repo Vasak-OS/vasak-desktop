@@ -42,7 +42,7 @@ const defaultBackend: LoggerBackend = {
  * Interfaz para el logger de Vasak Desktop
  */
 export class VasakLogger {
-	private isDevelopment: boolean;
+	private readonly isDevelopment: boolean;
 
 	/**
 	 * Las funciones de consola tal como estaban antes de que el constructor las
@@ -213,32 +213,37 @@ export class VasakLogger {
 		}
 	}
 
+	/** Envía sin esperar; si el envío revienta (p. ej. datos circulares) lo reporta en vez de dejarlo suelto. */
+	private sendLogSafely(level: LogLevel, message: string, data?: any): void {
+		this.sendLog(level, message, data).catch((error) => this.reportDeliveryFailure(error));
+	}
+
 	/**
 	 * Log de nivel DEBUG
 	 */
 	debug(message: string, data?: any) {
-		this.sendLog(LogLevel.DEBUG, message, data);
+		this.sendLogSafely(LogLevel.DEBUG, message, data);
 	}
 
 	/**
 	 * Log de nivel INFO
 	 */
 	info(message: string, data?: any) {
-		this.sendLog(LogLevel.INFO, message, data);
+		this.sendLogSafely(LogLevel.INFO, message, data);
 	}
 
 	/**
 	 * Log de nivel WARNING
 	 */
 	warning(message: string, data?: any) {
-		this.sendLog(LogLevel.WARNING, message, data);
+		this.sendLogSafely(LogLevel.WARNING, message, data);
 	}
 
 	/**
 	 * Log de nivel ERROR
 	 */
 	error(message: string, data?: any) {
-		this.sendLog(LogLevel.ERROR, message, data);
+		this.sendLogSafely(LogLevel.ERROR, message, data);
 	}
 
 	/**

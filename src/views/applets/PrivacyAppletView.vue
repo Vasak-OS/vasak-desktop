@@ -4,7 +4,7 @@ import { ActionButton, ListRow, ThemeIcon } from '@vasakgroup/vue-libvasak';
 import { computed, onMounted, ref } from 'vue';
 import AppletPopover from '@/components/layouts/AppletPopover.vue';
 import { privacyInUse, privacyStopScreen } from '@/services/core.service';
-import { useEventListener } from '@/tools/event.listener';
+import { useSharedEvent } from '@/tools/event.bus';
 import { logError } from '@/utils/logger';
 
 /**
@@ -57,7 +57,7 @@ const load = async () => {
 
 // Mientras la ventana está abierta el estado puede cambiar —una videollamada
 // que arranca, una captura que termina— y la lista tiene que seguirlo.
-useEventListener<PrivacyState>('privacidad-en-uso', (event) => apply(event.payload));
+useSharedEvent<PrivacyState>('privacidad-en-uso', (payload) => apply(payload));
 
 onMounted(load);
 

@@ -16,10 +16,12 @@ import {
 } from '@/services/system.service';
 import { logError } from '@/utils/logger';
 
+type SessionAction = 'shutdown' | 'reboot' | 'logout' | 'suspend';
+
 const currentWindow = getCurrentWindow();
 const route = useRoute();
 const { t } = useI18n();
-const action = ref<'shutdown' | 'reboot' | 'logout' | 'suspend'>('shutdown');
+const action = ref<SessionAction>('shutdown');
 const leaving = ref(false);
 const confirming = ref(false);
 const closing = ref(false);
@@ -85,9 +87,9 @@ const closeAfterAnimation = () => {
 	if (closing.value) return;
 	closing.value = true;
 	leaving.value = true;
-	closeTimeout = setTimeout(() => {
+	closeTimeout = setTimeout(async () => {
 		try {
-			currentWindow.close();
+			await currentWindow.close();
 		} catch {
 			/* window already closed */
 		}
@@ -122,25 +124,27 @@ const onKeydown = (event: KeyboardEvent) => {
 	if (event.key === 'Escape') {
 		closeAfterAnimation();
 	} else if (event.key === 'Enter' && !confirming.value) {
-		executeAction();
+		void executeAction();
 	}
 };
 
 let unlistenAction: UnlistenFn | undefined;
 
-onMounted(async () => {
+onMounted(() => {
 	// The window is hidden rather than destroyed now, so the action can no
 	// longer come only from the URL it was created with — it would keep showing
 	// whatever was asked for the first time.
 	listen<string>('session-action', (event) => {
-		action.value = event.payload as 'shutdown' | 'reboot' | 'logout' | 'suspend';
-	}).then((fn) => {
-		unlistenAction = fn;
-	});
+		action.value = event.payload as SessionAction;
+	})
+		.then((fn) => {
+			unlistenAction = fn;
+		})
+		.catch((error) => logError('No se pudo escuchar session-action:', error));
 
 	const queryAction = route.query.action as string;
 	if (['shutdown', 'reboot', 'logout', 'suspend'].includes(queryAction)) {
-		action.value = queryAction as 'shutdown' | 'reboot' | 'logout' | 'suspend';
+		action.value = queryAction as SessionAction;
 	}
 	document.addEventListener('keydown', onKeydown);
 });

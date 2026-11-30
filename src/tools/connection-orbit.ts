@@ -1,6 +1,6 @@
 import type { DeviceInfo } from '@vasakgroup/plugin-bluetooth-manager';
 import type { OrbitCenter, OrbitSatellite } from '@vasakgroup/vue-libvasak';
-import type { NetworkInfo, WiFiSecurityType } from '@/services/network.service';
+import type { NetworkInfo } from '@/services/network.service';
 
 /**
  * Lo que la vista radial del Bluetooth y de la red (vasak-desktop#132) le pasa
@@ -101,7 +101,7 @@ export function bluetoothSatellites(
 	// El perfil es de esta MAC o de ninguna: uno que quedó de otro dispositivo
 	// no se muestra.
 	const ownProfile =
-		profile && profile.address.toUpperCase() === device.address.toUpperCase() ? profile : null;
+		profile?.address.toUpperCase() === device.address.toUpperCase() ? profile : null;
 
 	return [
 		scan,
@@ -134,7 +134,7 @@ export function isWifi(info: Pick<NetworkInfo, 'connection_type'> | null): boole
 }
 
 /** El nombre legible del tipo de seguridad. */
-export function securityLabel(type: WiFiSecurityType | string | undefined, t: Translate): string {
+export function securityLabel(type: string | undefined, t: Translate): string {
 	switch (type) {
 		case 'none':
 			return t(`${KEY}.securityOpen`);

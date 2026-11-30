@@ -46,7 +46,7 @@
       </p>
 
       <!-- Actions -->
-      <div v-if="parsedActions.length > 0" class="flex flex-wrap gap-1 mt-1" @click.stop>
+      <div v-if="parsedActions.length > 0" class="flex flex-wrap gap-1 mt-1" @click.stop @keyup.stop>
         <ActionButton
           v-for="action in parsedActions"
           :key="action.key"

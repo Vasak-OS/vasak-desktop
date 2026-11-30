@@ -100,7 +100,7 @@ class IPCBatchLayer {
 		if (this.scheduled) return;
 		this.scheduled = true;
 		queueMicrotask(() => {
-			this.flush();
+			void this.flush();
 		});
 	}
 
@@ -111,7 +111,7 @@ class IPCBatchLayer {
 	private async flush(): Promise<void> {
 		while (this.queue.length > 0) {
 			const batch = this.queue.splice(0, this.MAX_BATCH_SIZE);
-			await this.dispatchBatch(batch);
+			await this.dispatchBatch(batch); // NOSONAR: los lotes salen en orden, uno a la vez
 		}
 		this.scheduled = false;
 	}

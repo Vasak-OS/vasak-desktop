@@ -40,14 +40,14 @@ useSharedEvent('config-changed', (payload: any) => {
 
 	// Only use View Transition for user-initiated theme switches
 	if (payload?.key === 'theme' || payload?.type === 'theme') {
-		viewTransitionGuard.startTransition(() => configStore.loadConfig());
+		viewTransitionGuard
+			.startTransition(() => configStore.loadConfig())
+			.catch((error: any) => logError('Error al recargar la configuración del tema', error));
 		return;
 	}
 
 	// Non-theme config changes: defer during active transition, otherwise execute immediately
-	viewTransitionGuard.deferUpdate(() => {
-		configStore.loadConfig();
-	});
+	viewTransitionGuard.deferUpdate(() => configStore.loadConfig());
 });
 </script>
 

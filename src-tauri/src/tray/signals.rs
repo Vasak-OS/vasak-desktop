@@ -170,7 +170,7 @@ pub async fn apply_menu_signal(
         )
     };
 
-    let changed = match member.as_str() {
+    match member.as_str() {
         "ItemsPropertiesUpdated" => {
             type Updated = Vec<(i32, HashMap<String, OwnedValue>)>;
             type Removed = Vec<(i32, Vec<String>)>;
@@ -209,9 +209,7 @@ pub async fn apply_menu_signal(
             }
         },
         _ => false,
-    };
-
-    changed
+    }
 }
 
 /// Escucha las señales de todos los elementos y de sus menús.

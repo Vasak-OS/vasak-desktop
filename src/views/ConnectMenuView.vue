@@ -141,7 +141,7 @@ onMounted(async () => {
 
 	// The daemon knows the instant udev does; polling here would be both slower
 	// and a permanent cost in the process that is always running.
-	for (const [event, handler] of [
+	const subscriptions = [
 		['connect-device-added', loadDevices],
 		['connect-device-changed', loadDevices],
 		['connect-device-removed', loadDevices],
@@ -151,9 +151,15 @@ onMounted(async () => {
 				running.value = await listConnectRunning();
 			},
 		],
-	] as const) {
-		unlisteners.push(await listen(event, handler));
-	}
+	] as const;
+	// Cada registro guarda su handle de limpieza apenas resuelve, en vez de
+	// esperar a que todos resuelvan: si uno rechaza, los que ya resolvieron
+	// igual quedan registrados para que onBeforeUnmount los libere.
+	await Promise.all(
+		subscriptions.map(([event, handler]) =>
+			listen(event, handler).then((un) => unlisteners.push(un))
+		)
+	);
 
 	document.addEventListener('keydown', onKeydown);
 	menuWindow
@@ -167,7 +173,8 @@ onMounted(async () => {
 			}
 			closeAfterAnimation();
 		})
-		.then((fn) => unlisteners.push(fn));
+		.then((fn) => unlisteners.push(fn))
+		.catch((error) => logError('No se pudo escuchar el foco de la ventana:', error));
 });
 
 onBeforeUnmount(() => {
