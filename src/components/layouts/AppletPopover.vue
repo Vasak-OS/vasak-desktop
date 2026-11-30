@@ -140,8 +140,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
 
 <template>
   <div class="relative h-screen w-screen">
-    <div
-      role="dialog"
+    <dialog
+      open
       :class="[
         'applet-popover absolute overflow-hidden bg-ui-shell',
         // El overlay a pantalla completa no lleva borde, cantos redondeados ni
@@ -155,11 +155,26 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
       v-bind="$attrs"
     >
       <slot :close="close" />
-    </div>
+    </dialog>
   </div>
 </template>
 
 <style scoped>
+/* El elemento <dialog> trae estilos del navegador (margin:auto, ancho por
+   contenido, max-width/height, borde y relleno propios) que pelearían con el
+   posicionamiento absoluto por `inset` del applet. Se neutralizan; el borde, el
+   relleno y el fondo los ponen las clases (window-border, p-*, bg-ui-shell).
+   Queda siempre `open`: la visibilidad la maneja la opacidad de las fases, no el
+   atributo, y así no hace falta la API nativa del diálogo. */
+.applet-popover {
+  margin: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  color: inherit;
+}
+
 @keyframes applet-popover-in {
   from {
     opacity: 0;
