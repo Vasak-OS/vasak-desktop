@@ -573,4 +573,127 @@ mod tests {
 
         assert!(names(&menu_from_dirs(&[user, system])).is_empty());
     }
+
+    fn scratch_dir(label: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("vasak-menu-entry-{}-{label}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("crea el directorio");
+        dir
+    }
+
+    #[test]
+    fn una_entrada_valida_llega_con_todos_sus_campos_y_su_categoria() {
+        let dir = scratch_dir("valida");
+        let file = dir.join("terminal.desktop");
+        fs::write(
+            &file,
+            "[Desktop Entry]\nName=Terminal\nGenericName=Consola\nComment=Ejecuta comandos\nIcon=utilities-terminal\nKeywords=shell;cli;\nCategories=System;TerminalEmulator;\n",
+        )
+        .expect("escribe la entrada");
+
+        let menu = menu_from_dirs(std::slice::from_ref(&dir));
+        let app = &menu["all"].apps[0];
+
+        assert_eq!(app.name, "Terminal");
+        assert_eq!(app.generic, "Consola");
+        assert_eq!(app.description, "Ejecuta comandos");
+        assert_eq!(app.icon, "utilities-terminal");
+        assert_eq!(app.keywords, "shell;cli;");
+        assert_eq!(app.category, "settings");
+        assert_eq!(app.path, file.to_string_lossy());
+        assert_eq!(menu["settings"].apps.len(), 1, "entra en su categoría");
+        assert!(menu["utility"].apps.is_empty());
+    }
+
+    #[test]
+    fn una_entrada_sin_categorias_cae_en_utilidades() {
+        let dir = scratch_dir("sin-categoria");
+        fs::write(dir.join("a.desktop"), "[Desktop Entry]\nName=A\n").expect("escribe");
+
+        let menu = menu_from_dirs(&[dir]);
+
+        assert_eq!(menu["utility"].apps.len(), 1);
+        assert_eq!(menu["utility"].apps[0].icon, "");
+    }
+
+    #[test]
+    fn un_archivo_sin_el_grupo_desktop_entry_se_ignora() {
+        let dir = scratch_dir("sin-grupo");
+        fs::write(dir.join("rota.desktop"), "[Otra Cosa]\nName=Rota\n").expect("escribe");
+
+        assert!(names(&menu_from_dirs(&[dir])).is_empty());
+    }
+
+    #[test]
+    fn un_archivo_con_nodisplay_se_excluye_y_uno_con_false_no() {
+        let dir = scratch_dir("nodisplay");
+        fs::write(
+            dir.join("oculta.desktop"),
+            "[Desktop Entry]\nName=Oculta\nNoDisplay=true\n",
+        )
+        .expect("escribe");
+        fs::write(
+            dir.join("visible.desktop"),
+            "[Desktop Entry]\nName=Visible\nNoDisplay=false\n",
+        )
+        .expect("escribe");
+
+        assert_eq!(names(&menu_from_dirs(&[dir])), vec!["Visible"]);
+    }
+
+    #[test]
+    fn lo_que_no_termina_en_desktop_se_ignora() {
+        let dir = scratch_dir("extension");
+        fs::write(dir.join("notas.txt"), "[Desktop Entry]\nName=Notas\n").expect("escribe");
+
+        assert!(names(&menu_from_dirs(&[dir])).is_empty());
+    }
+
+    #[test]
+    fn con_el_mismo_nombre_en_dos_directorios_gana_el_primero() {
+        let first = scratch_dir("primero");
+        let second = scratch_dir("segundo");
+        fs::write(
+            first.join("app.desktop"),
+            "[Desktop Entry]\nName=Del primero\n",
+        )
+        .expect("escribe");
+        fs::write(
+            second.join("app.desktop"),
+            "[Desktop Entry]\nName=Del segundo\n",
+        )
+        .expect("escribe");
+
+        assert_eq!(
+            names(&menu_from_dirs(&[first, second])),
+            vec!["Del primero"]
+        );
+    }
+
+    #[test]
+    fn un_directorio_inexistente_no_corta_el_escaneo() {
+        let real = scratch_dir("real");
+        fs::write(real.join("a.desktop"), "[Desktop Entry]\nName=A\n").expect("escribe");
+        let missing = real.join("no-existe");
+
+        assert_eq!(names(&menu_from_dirs(&[missing, real])), vec!["A"]);
+    }
+
+    #[test]
+    fn las_aplicaciones_salen_ordenadas_sin_distinguir_mayusculas() {
+        let dir = scratch_dir("orden");
+        for name in ["zathura", "Archivos", "calc"] {
+            fs::write(
+                dir.join(format!("{name}.desktop")),
+                format!("[Desktop Entry]\nName={name}\n"),
+            )
+            .expect("escribe");
+        }
+
+        assert_eq!(
+            names(&menu_from_dirs(&[dir])),
+            vec!["Archivos", "calc", "zathura"]
+        );
+    }
 }
