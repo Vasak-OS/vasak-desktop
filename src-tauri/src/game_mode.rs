@@ -1062,6 +1062,52 @@ mod tests {
         assert_eq!(host.option("animate/open_animation"), "fade");
     }
 
+    #[tokio::test]
+    async fn apagar_animaciones_ya_apagadas_no_hace_nada() {
+        // Si las tres animaciones ya están en `none`, entrar no tiene nada que
+        // cambiar: no devuelve `Undo` y no escribe en Wayfire.
+        let host = FakeHost::new();
+        *host.wayfire.lock().unwrap() = ANIMATION_OPTIONS
+            .iter()
+            .map(|option| (option.to_string(), NO_ANIMATION.to_string()))
+            .collect();
+
+        let undo = Action::DisableAnimations.enter(&host).await.unwrap();
+        assert!(undo.is_none(), "nada que apagar, nada que deshacer");
+        assert_eq!(
+            host.wayfire_calls.load(Ordering::SeqCst),
+            0,
+            "no se escribe Wayfire si ya estaba apagado"
+        );
+    }
+
+    #[tokio::test]
+    async fn restaurar_gamemode_del_mismo_pid_lo_da_de_baja() {
+        // Tras una caída, si el pid que quedó anotado es el de este mismo
+        // proceso (el recolector de gamemoded todavía no lo bajó), hay que
+        // darlo de baja a mano.
+        let host = FakeHost::new();
+        host.register_gamemode(host.pid()).await.unwrap();
+        assert_eq!(host.registered(), vec![4242]);
+
+        Undo::Gamemode { pid: host.pid() }
+            .restore(&host)
+            .await
+            .unwrap();
+        assert!(
+            host.registered().is_empty(),
+            "el pid propio sí se da de baja al restaurar"
+        );
+    }
+
+    #[test]
+    fn un_archivo_de_recuperación_que_no_existe_no_restaura_nada() {
+        // Distinto de un archivo ilegible (que devuelve una lista vacía): si no
+        // hay archivo, no hay nada que restaurar.
+        let path = temp_recovery("no-existe");
+        assert!(read_recovery(&path).is_none(), "sin archivo, None");
+    }
+
     /// `gamemoded` de mentira con la interfaz de la 1.8.
     struct FakeGameMode {
         registered: std::sync::Arc<StdMutex<Vec<i32>>>,

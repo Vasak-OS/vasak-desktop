@@ -508,6 +508,46 @@ mod tests {
     }
 
     #[test]
+    fn un_app_id_vacío_cae_al_icono_de_reserva() {
+        // Sin `app-id` no hay entrada `.desktop` ni nombre de reserva: el icono
+        // queda vacío y hay que mostrar el de último recurso, no una cadena
+        // vacía que el tema no sabría dibujar.
+        let info = app_info("", "Utility".into());
+        assert_eq!(info.icon, app_icon::FALLBACK_ICON);
+        assert_eq!(info.name, "", "sin entrada, el nombre es el app-id");
+        assert_eq!(info.category, "Utility");
+    }
+
+    #[test]
+    fn un_desglose_por_hora_mal_formado_no_viaja() {
+        // El contrato manda siempre `HOURS_IN_DAY` valores. Un desglose con otra
+        // cantidad está mal formado —aunque traiga algo distinto de cero— y no
+        // tiene que viajar; el total del día, en cambio, sí.
+        let mut short = vec![0u64; 5];
+        short[2] = 500;
+        let report = ScreenTimeReport {
+            enabled: true,
+            today: "2026-03-16".into(),
+            first_day: "2026-03-16".into(),
+            days: vec![DayUsage {
+                date: "2026-03-16".into(),
+                apps: vec![AppUsage {
+                    app_id: "firefox".into(),
+                    category: "Network".into(),
+                    millis: 500,
+                    hours: short,
+                }],
+            }],
+        };
+        let range = build_range(report);
+        assert_eq!(range.days["2026-03-16"]["firefox"], 500, "el total viaja");
+        assert!(
+            !range.hours.contains_key("2026-03-16"),
+            "un desglose con una cantidad de horas rara no viaja"
+        );
+    }
+
+    #[test]
     fn el_cambio_de_salud_se_anota_una_vez() {
         let mut healthy = true;
         // Un error anota (pasa a no sano) y los siguientes no repiten.

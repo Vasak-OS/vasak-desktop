@@ -323,4 +323,21 @@ mod tests {
     fn sin_ventanas_no_hay_nada_que_esperar() {
         assert!(busy_labels(std::iter::empty(), &SHELL_SURFACES).is_empty());
     }
+
+    #[test]
+    fn el_prefijo_atrapa_las_variantes_de_cada_superficie() {
+        // La comparación es por prefijo: una ventana derivada del centro de
+        // control (`control_center_detail`) o un panel de otro monitor
+        // (`panel_1`) también son del shell y hay que esperarlas. Que el centro
+        // de control no se llame exactamente «control_center» no lo deja afuera.
+        let labels = ["control_center_detail", "panel_1", "desktop_2", "connect"];
+        assert_eq!(
+            busy_labels(labels.into_iter(), &SHELL_SURFACES),
+            vec![
+                "control_center_detail".to_string(),
+                "panel_1".to_string(),
+                "desktop_2".to_string(),
+            ]
+        );
+    }
 }
