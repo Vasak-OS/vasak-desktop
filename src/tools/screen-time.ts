@@ -101,6 +101,7 @@ export function rangeFor(day: string): { from: string; to: string } {
 	const week = weekOf(day);
 	const month = monthOf(day);
 	const starts = [month.first, addDays(day, -1)];
+	// biome-ignore lint/complexity/useMathMinMax: son fechas ISO en texto; Math.min las volvería NaN
 	const from = starts.reduce((a, b) => (a < b ? a : b), week[0] as string);
 	const to = month.last > (week[6] as string) ? month.last : (week[6] as string);
 	return { from, to };

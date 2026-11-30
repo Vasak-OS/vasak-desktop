@@ -1,7 +1,7 @@
 {
 	"name": "vasak-desktop",
 	"private": true,
-	"version": "1.85.0",
+	"version": "1.86.0",
 	"type": "module",
 	"engines": {
 		"bun": ">=1.2.21"
@@ -26,7 +26,7 @@
 		"@vasakgroup/plugin-bluetooth-manager": "^2.3.2",
 		"@vasakgroup/plugin-config-manager": "^2.13.0",
 		"@vasakgroup/plugin-display-manager": "^2.0.0",
-		"@vasakgroup/plugin-network-manager": "^2.2.2",
+		"@vasakgroup/plugin-network-manager": "^2.3.0",
 		"@vasakgroup/plugin-power-profiles": "^2.0.0",
 		"@vasakgroup/plugin-user-data": "^2.1.1",
 		"@vasakgroup/plugin-vicons": "^2.2.2",

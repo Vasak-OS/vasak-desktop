@@ -94,3 +94,38 @@ describe('mostrar la contraseña', () => {
 		expect(passwordInput().type).toBe('text');
 	});
 });
+
+describe('auto-conexión con perfil guardado', () => {
+	const ACTIVATE = 'plugin:network-manager|activate_saved_wifi';
+	const SAVED = 'plugin:network-manager|get_saved_wifi_networks';
+	type Internals = { invoke: (cmd: string, args: unknown) => Promise<unknown> };
+	let original: Internals['invoke'];
+
+	const withSaved = (saved: unknown[]) => {
+		const internals = (globalThis as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+		original = internals.invoke;
+		internals.invoke = async (cmd, args) => (cmd === SAVED ? (tauriCalls.push({ cmd, args }), saved) : original(cmd, args));
+	};
+
+	afterEach(() => {
+		(globalThis as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__.invoke = original;
+	});
+
+	test('con un perfil guardado de la misma red, activa el perfil y no abre el diálogo', async () => {
+		withSaved([{ ...network, uuid: 'uuid-casa' }]);
+		mount(Card, { props: network, attachTo: document.body }).get('div').trigger('click');
+		await settle();
+
+		expect(tauriCalls).toContainEqual({ cmd: ACTIVATE, args: { ssid: 'Casa', uuid: 'uuid-casa' } });
+		expect(passwordInput()).toBeNull();
+	});
+
+	test('sin perfil guardado, abre el diálogo de contraseña y no activa nada', async () => {
+		withSaved([]);
+		mount(Card, { props: network, attachTo: document.body }).get('div').trigger('click');
+		await settle();
+
+		expect(tauriCalls.some((c) => c.cmd === ACTIVATE)).toBe(false);
+		expect(passwordInput()).not.toBeNull();
+	});
+});

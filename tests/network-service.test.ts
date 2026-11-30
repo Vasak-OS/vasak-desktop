@@ -12,6 +12,7 @@ beforeAll(() => {
 			if (cmd === 'plugin:network-manager|get_saved_wifi_networks') return [];
 			if (cmd === 'plugin:network-manager|delete_wifi_connection') return undefined;
 			if (cmd === 'plugin:network-manager|connect_to_wifi') return undefined;
+			if (cmd === 'plugin:network-manager|activate_saved_wifi') return undefined;
 			return '';
 		},
 	};
@@ -26,6 +27,7 @@ import {
 	getSavedWifiNetworks,
 	deleteWifiConnection,
 	connectToWifi,
+	activateSavedWifi,
 	type NetworkInfo,
 } from '@/services/network.service';
 
@@ -67,6 +69,26 @@ describe('network.service', () => {
 			expect(tauriCalls).toContainEqual({
 				cmd: 'plugin:network-manager|delete_wifi_connection',
 				args: { ssid: 'MiWiFi' },
+			});
+		});
+	});
+
+	describe('activateSavedWifi', () => {
+		test('con uuid, activa el perfil guardado con ssid y uuid', async () => {
+			await activateSavedWifi('MiWiFi', 'uuid-1234');
+
+			expect(tauriCalls).toContainEqual({
+				cmd: 'plugin:network-manager|activate_saved_wifi',
+				args: { ssid: 'MiWiFi', uuid: 'uuid-1234' },
+			});
+		});
+
+		test('sin uuid, manda sólo el ssid', async () => {
+			await activateSavedWifi('MiWiFi');
+
+			expect(tauriCalls).toContainEqual({
+				cmd: 'plugin:network-manager|activate_saved_wifi',
+				args: { ssid: 'MiWiFi', uuid: undefined },
 			});
 		});
 	});
