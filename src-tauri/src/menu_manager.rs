@@ -198,6 +198,52 @@ pub fn get_menu() -> HashMap<String, CategoryInfo> {
     menu_from_dirs(&get_applications_dirs())
 }
 
+/// Una aplicación a partir de una entrada de directorio `.desktop`, o `None` si
+/// no corresponde mostrarla.
+///
+/// Sin el grupo `Desktop Entry` no hay aplicación que mostrar: antes el archivo
+/// entraba igual, con los campos vacíos. Y el nombre se reserva en `seen_names`
+/// recién después de comprobarlo. Una copia rota en el directorio del usuario no
+/// puede tapar la del sistema que sí sirve; una con `NoDisplay=true` sí la tapa,
+/// porque esconderla es justamente lo que pidió.
+fn parse_menu_entry(
+    entry: &fs::DirEntry,
+    locales: &[String],
+    seen_names: &mut HashSet<String>,
+) -> Option<AppEntry> {
+    let path_str = entry.path().into_os_string().into_string().ok()?;
+    if !path_str.ends_with(".desktop") {
+        return None;
+    }
+
+    let file_name = entry.file_name().into_string().ok()?;
+    if seen_names.contains(&file_name) {
+        return None;
+    }
+
+    let entry_data = parse_entry(&path_str).ok()?;
+    let desktop_entry = entry_data.section("Desktop Entry")?;
+
+    seen_names.insert(file_name);
+
+    if first_attr(desktop_entry, "NoDisplay").unwrap_or("false") == "true" {
+        return None;
+    }
+
+    let app_categories = first_attr(desktop_entry, "Categories").unwrap_or("");
+    let normalized_category = normalize_category(app_categories);
+
+    Some(AppEntry {
+        category: normalized_category,
+        name: localized_attr(desktop_entry, "Name", locales),
+        generic: localized_attr(desktop_entry, "GenericName", locales),
+        description: localized_attr(desktop_entry, "Comment", locales),
+        icon: first_attr(desktop_entry, "Icon").unwrap_or("").to_string(),
+        keywords: localized_attr(desktop_entry, "Keywords", locales),
+        path: path_str,
+    })
+}
+
 /// El menú armado a partir de estos directorios, en orden de prioridad: de cada
 /// nombre de archivo gana el primero que aparece.
 fn menu_from_dirs(dirs: &[std::path::PathBuf]) -> HashMap<String, CategoryInfo> {
@@ -220,66 +266,20 @@ fn menu_from_dirs(dirs: &[std::path::PathBuf]) -> HashMap<String, CategoryInfo> 
     }
 
     for apps_dir in dirs {
-        if let Ok(entries) = fs::read_dir(apps_dir) {
-            for entry in entries.flatten() {
-                let path_str = match entry.path().into_os_string().into_string() {
-                    Ok(p) => p,
-                    Err(_) => continue,
-                };
+        let Ok(entries) = fs::read_dir(apps_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Some(app_entry) = parse_menu_entry(&entry, &locales, &mut seen_names) else {
+                continue;
+            };
 
-                if !path_str.ends_with(".desktop") {
-                    continue;
-                }
+            if let Some(category_info) = menu_items.get_mut(&app_entry.category) {
+                category_info.apps.push(app_entry.clone());
+            }
 
-                let file_name = match entry.file_name().into_string() {
-                    Ok(n) => n,
-                    Err(_) => continue,
-                };
-
-                if seen_names.contains(&file_name) {
-                    continue;
-                }
-
-                if let Ok(entry_data) = parse_entry(&path_str) {
-                    // Sin el grupo `Desktop Entry` no hay aplicación que mostrar:
-                    // antes el archivo entraba igual, con los campos vacíos.
-                    //
-                    // Y el nombre se reserva recién después de comprobarlo. Una
-                    // copia rota en el directorio del usuario no puede tapar la
-                    // del sistema que sí sirve; una con `NoDisplay=true` sí la
-                    // tapa, porque esconderla es justamente lo que pidió.
-                    let Some(desktop_entry) = entry_data.section("Desktop Entry") else {
-                        continue;
-                    };
-
-                    seen_names.insert(file_name);
-
-                    if first_attr(desktop_entry, "NoDisplay").unwrap_or("false") == "true" {
-                        continue;
-                    }
-
-                    let app_categories = first_attr(desktop_entry, "Categories").unwrap_or("");
-                    let normalized_category = normalize_category(app_categories);
-                    let name = localized_attr(desktop_entry, "Name", &locales);
-
-                    let app_entry = AppEntry {
-                        category: normalized_category.clone(),
-                        name: name.clone(),
-                        generic: localized_attr(desktop_entry, "GenericName", &locales),
-                        description: localized_attr(desktop_entry, "Comment", &locales),
-                        icon: first_attr(desktop_entry, "Icon").unwrap_or("").to_string(),
-                        keywords: localized_attr(desktop_entry, "Keywords", &locales),
-                        path: path_str.clone(),
-                    };
-
-                    if let Some(category_info) = menu_items.get_mut(&normalized_category) {
-                        category_info.apps.push(app_entry.clone());
-                    }
-
-                    if let Some(all_category) = menu_items.get_mut("all") {
-                        all_category.apps.push(app_entry);
-                    }
-                }
+            if let Some(all_category) = menu_items.get_mut("all") {
+                all_category.apps.push(app_entry);
             }
         }
     }
@@ -572,5 +572,128 @@ mod tests {
         .expect("escribe la copia oculta");
 
         assert!(names(&menu_from_dirs(&[user, system])).is_empty());
+    }
+
+    fn scratch_dir(label: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("vasak-menu-entry-{}-{label}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("crea el directorio");
+        dir
+    }
+
+    #[test]
+    fn una_entrada_valida_llega_con_todos_sus_campos_y_su_categoria() {
+        let dir = scratch_dir("valida");
+        let file = dir.join("terminal.desktop");
+        fs::write(
+            &file,
+            "[Desktop Entry]\nName=Terminal\nGenericName=Consola\nComment=Ejecuta comandos\nIcon=utilities-terminal\nKeywords=shell;cli;\nCategories=System;TerminalEmulator;\n",
+        )
+        .expect("escribe la entrada");
+
+        let menu = menu_from_dirs(std::slice::from_ref(&dir));
+        let app = &menu["all"].apps[0];
+
+        assert_eq!(app.name, "Terminal");
+        assert_eq!(app.generic, "Consola");
+        assert_eq!(app.description, "Ejecuta comandos");
+        assert_eq!(app.icon, "utilities-terminal");
+        assert_eq!(app.keywords, "shell;cli;");
+        assert_eq!(app.category, "settings");
+        assert_eq!(app.path, file.to_string_lossy());
+        assert_eq!(menu["settings"].apps.len(), 1, "entra en su categoría");
+        assert!(menu["utility"].apps.is_empty());
+    }
+
+    #[test]
+    fn una_entrada_sin_categorias_cae_en_utilidades() {
+        let dir = scratch_dir("sin-categoria");
+        fs::write(dir.join("a.desktop"), "[Desktop Entry]\nName=A\n").expect("escribe");
+
+        let menu = menu_from_dirs(&[dir]);
+
+        assert_eq!(menu["utility"].apps.len(), 1);
+        assert_eq!(menu["utility"].apps[0].icon, "");
+    }
+
+    #[test]
+    fn un_archivo_sin_el_grupo_desktop_entry_se_ignora() {
+        let dir = scratch_dir("sin-grupo");
+        fs::write(dir.join("rota.desktop"), "[Otra Cosa]\nName=Rota\n").expect("escribe");
+
+        assert!(names(&menu_from_dirs(&[dir])).is_empty());
+    }
+
+    #[test]
+    fn un_archivo_con_nodisplay_se_excluye_y_uno_con_false_no() {
+        let dir = scratch_dir("nodisplay");
+        fs::write(
+            dir.join("oculta.desktop"),
+            "[Desktop Entry]\nName=Oculta\nNoDisplay=true\n",
+        )
+        .expect("escribe");
+        fs::write(
+            dir.join("visible.desktop"),
+            "[Desktop Entry]\nName=Visible\nNoDisplay=false\n",
+        )
+        .expect("escribe");
+
+        assert_eq!(names(&menu_from_dirs(&[dir])), vec!["Visible"]);
+    }
+
+    #[test]
+    fn lo_que_no_termina_en_desktop_se_ignora() {
+        let dir = scratch_dir("extension");
+        fs::write(dir.join("notas.txt"), "[Desktop Entry]\nName=Notas\n").expect("escribe");
+
+        assert!(names(&menu_from_dirs(&[dir])).is_empty());
+    }
+
+    #[test]
+    fn con_el_mismo_nombre_en_dos_directorios_gana_el_primero() {
+        let first = scratch_dir("primero");
+        let second = scratch_dir("segundo");
+        fs::write(
+            first.join("app.desktop"),
+            "[Desktop Entry]\nName=Del primero\n",
+        )
+        .expect("escribe");
+        fs::write(
+            second.join("app.desktop"),
+            "[Desktop Entry]\nName=Del segundo\n",
+        )
+        .expect("escribe");
+
+        assert_eq!(
+            names(&menu_from_dirs(&[first, second])),
+            vec!["Del primero"]
+        );
+    }
+
+    #[test]
+    fn un_directorio_inexistente_no_corta_el_escaneo() {
+        let real = scratch_dir("real");
+        fs::write(real.join("a.desktop"), "[Desktop Entry]\nName=A\n").expect("escribe");
+        let missing = real.join("no-existe");
+
+        assert_eq!(names(&menu_from_dirs(&[missing, real])), vec!["A"]);
+    }
+
+    #[test]
+    fn las_aplicaciones_salen_ordenadas_sin_distinguir_mayusculas() {
+        let dir = scratch_dir("orden");
+        for name in ["zathura", "Archivos", "calc"] {
+            fs::write(
+                dir.join(format!("{name}.desktop")),
+                format!("[Desktop Entry]\nName={name}\n"),
+            )
+            .expect("escribe");
+        }
+
+        assert_eq!(
+            names(&menu_from_dirs(&[dir])),
+            vec!["Archivos", "calc", "zathura"]
+        );
     }
 }

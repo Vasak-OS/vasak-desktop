@@ -84,7 +84,32 @@ use assistant::{
     assistant_available, assistant_cancel_action, assistant_capabilities, assistant_chat_turn,
     assistant_confirm_action, assistant_history, assistant_new_conversation, assistant_status,
 };
-use commands::*;
+use commands::{
+    allow_wallpaper_asset, batch_invoke, battery_exists, battery_fetch_info, calendar_locations,
+    calendar_occurrences, calendar_tasks, clear_notifications, delete_notification,
+    detect_display_server, dismiss_applet, dismiss_popups, equalizer_set_enabled,
+    equalizer_set_gain, equalizer_set_preset, equalizer_state, get_airplane_mode,
+    get_all_notifications, get_audio_devices, get_audio_input_devices, get_audio_outputs,
+    get_audio_volume, get_battery_info, get_do_not_disturb, get_game_mode, get_keep_awake,
+    get_keyboard_layout, get_last_log_lines, get_launcher_entries, get_log_file_path,
+    get_menu_items, get_microphone, get_tray_items, get_tray_menu, get_tray_popup_data,
+    get_windows, get_workspaces, hide_assistant, hide_clipboard, hide_control_center,
+    hide_wallpaper_picker, init_sni_watcher, invoke_notification_action, log_from_frontend, logout,
+    music_artwork, music_next_track, music_now_playing, music_play_pause, music_players,
+    music_previous_track, music_raise, music_select_player, music_set_loop, music_set_position,
+    music_set_shuffle, music_set_volume, music_stop, next_keyboard_layout, open_app, open_calendar,
+    open_settings, open_settings_section, open_tray_popup, phoenix_authorize, phoenix_info,
+    prepare_wallpaper, present_window, privacy_in_use, privacy_stop_screen, read_log_file, reboot,
+    request_calendar_access_again, send_notify, set_airplane_mode, set_audio_device,
+    set_audio_input_device, set_audio_output, set_audio_volume, set_do_not_disturb, set_game_mode,
+    set_keep_awake, set_menu_button, set_microphone_volume, set_panel_input_region, show_osd,
+    show_panel, shutdown, surface_is_shown, suspend, switch_workspace, toggle_applet,
+    toggle_assistant, toggle_audio_mute, toggle_clipboard, toggle_connect_menu,
+    toggle_control_center, toggle_menu, toggle_microphone_mute, toggle_session_popup,
+    toggle_wallpaper_picker, toggle_window, tray_item_activate, tray_item_secondary_activate,
+    tray_menu_item_click, tray_popup_click, unblock_radios, wallpaper_catalog, wallpaper_pixels,
+    weather_cached, weather_claim, weather_place, weather_release, weather_store, WeatherCache,
+};
 use connect::{
     connect_launch_app, connect_list_apps, connect_list_cameras, connect_list_devices,
     connect_list_running, connect_start_webcam, connect_stop_app, connect_stop_webcam,
@@ -100,7 +125,10 @@ use tauri::{Listener, Manager};
 use tokio::sync::watch;
 use tray::create_tray_manager;
 use window_manager::WindowManager;
-use windows_apps::*;
+use windows_apps::{
+    create_assistant_window, create_clipboard_window, create_control_center_window,
+    create_desktops, create_panels, relocate_assistant, relocate_control_center, relocate_panel,
+};
 
 /// Shared latch signaled by the frontend when the panel has painted.
 /// Registered *before* `create_panels` so no events are missed.

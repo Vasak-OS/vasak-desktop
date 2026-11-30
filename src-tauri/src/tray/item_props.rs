@@ -78,7 +78,7 @@ pub fn strip_markup(raw: &str) -> String {
                 .trim_start_matches('/')
                 .trim()
                 .chars()
-                .take_while(|c| c.is_ascii_alphanumeric())
+                .take_while(char::is_ascii_alphanumeric)
                 .collect::<String>()
                 .to_lowercase();
             if name == "br" || name == "p" {

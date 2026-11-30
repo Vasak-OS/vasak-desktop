@@ -584,45 +584,50 @@ fn extract_string_value(v: &JsonValue) -> Option<String> {
         JsonValue::Number(n) => Some(n.to_string()),
         JsonValue::Bool(b) => Some(b.to_string()),
         JsonValue::Array(arr) => arr.iter().find_map(extract_string_value),
-        JsonValue::Object(map) => {
-            // prefer common 'value' field if present
-            if let Some(inner) = map
-                .get("value")
-                .or_else(|| map.get("Value"))
-                .or_else(|| map.get("contents"))
-            {
-                if let Some(s) = extract_string_value(inner) {
-                    return Some(s);
-                }
-            }
-            // unwrap single-key wrapper
-            if map.len() == 1 {
-                if let Some((_, inner)) = map.iter().next() {
-                    if let Some(s) = extract_string_value(inner) {
-                        return Some(s);
-                    }
-                }
-            }
-            // common wrappers
-            for k in [
-                "String", "Str", "OwnedStr", "Text", "Value", "Variant", "Basic",
-            ] {
-                if let Some(inner) = map.get(k) {
-                    if let Some(s) = extract_string_value(inner) {
-                        return Some(s);
-                    }
-                }
-            }
-            // generic search across all values
-            for inner in map.values() {
-                if let Some(s) = extract_string_value(inner) {
-                    return Some(s);
-                }
-            }
-            None
-        }
+        JsonValue::Object(map) => extract_string_from_object(map),
         _ => None,
     }
+}
+
+/// Busca una cadena dentro de un objeto JSON de D-Bus, probando los envoltorios
+/// habituales (`value`/`Value`/`contents`, envoltorio de una sola clave, nombres
+/// de variante conocidos) antes de recorrer todos los valores.
+fn extract_string_from_object(map: &JsonMap<String, JsonValue>) -> Option<String> {
+    // prefer common 'value' field if present
+    if let Some(inner) = map
+        .get("value")
+        .or_else(|| map.get("Value"))
+        .or_else(|| map.get("contents"))
+    {
+        if let Some(s) = extract_string_value(inner) {
+            return Some(s);
+        }
+    }
+    // unwrap single-key wrapper
+    if map.len() == 1 {
+        if let Some((_, inner)) = map.iter().next() {
+            if let Some(s) = extract_string_value(inner) {
+                return Some(s);
+            }
+        }
+    }
+    // common wrappers
+    for k in [
+        "String", "Str", "OwnedStr", "Text", "Value", "Variant", "Basic",
+    ] {
+        if let Some(inner) = map.get(k) {
+            if let Some(s) = extract_string_value(inner) {
+                return Some(s);
+            }
+        }
+    }
+    // generic search across all values
+    for inner in map.values() {
+        if let Some(s) = extract_string_value(inner) {
+            return Some(s);
+        }
+    }
+    None
 }
 
 fn extract_string_array(v: &JsonValue) -> Vec<String> {

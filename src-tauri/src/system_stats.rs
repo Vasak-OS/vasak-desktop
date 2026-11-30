@@ -76,7 +76,7 @@ fn hottest() -> Option<f32> {
                 if let Ok(inner) = fs::read_dir(entry.path()) {
                     files.extend(inner.flatten().map(|f| f.path()).filter(|p| {
                         p.file_name()
-                            .and_then(|n| n.to_str())
+                            .and_then(std::ffi::OsStr::to_str)
                             .is_some_and(|n| n.starts_with("temp") && n.ends_with("_input"))
                     }));
                 }

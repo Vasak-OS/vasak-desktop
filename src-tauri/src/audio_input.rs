@@ -332,7 +332,7 @@ fn channel() -> &'static broadcast::Sender<AudioInputSnapshot> {
 pub fn ingest(batch: &Value) {
     let mut shared = shared()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     shared.tracker.ingest(batch);
     let current = shared.tracker.snapshot();
     if current.is_some() && current != shared.last_sent {
@@ -348,7 +348,7 @@ pub fn ingest(batch: &Value) {
 pub fn reset() {
     let mut shared = shared()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     shared.tracker.reset();
 }
 
@@ -356,7 +356,7 @@ pub fn reset() {
 pub fn snapshot() -> Option<AudioInputSnapshot> {
     shared()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .tracker
         .snapshot()
 }

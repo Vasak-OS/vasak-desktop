@@ -18,7 +18,7 @@ impl CommandExecutor {
     /// Ejecuta un comando con un timeout personalizado
     pub fn run_with_timeout(cmd: &str, args: &[&str], timeout: Duration) -> Result<String> {
         let cmd_owned = cmd.to_string();
-        let args_owned: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let args_owned: Vec<String> = args.iter().map(ToString::to_string).collect();
 
         let (tx, rx) = mpsc::channel();
 

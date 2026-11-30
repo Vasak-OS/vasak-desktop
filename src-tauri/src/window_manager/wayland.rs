@@ -57,7 +57,7 @@ impl WaylandManager {
     /// Es una lista exacta y no un prefijo `vasak-`: vasak-terminal,
     /// vasak-settings o vasak-file-manager son aplicaciones como cualquier otra
     /// y tienen que verse en el panel.
-    const SHELL_NAMESPACES: [&'static str; 5] = [
+    const SHELL_NAMESPACES: [&str; 5] = [
         "vasak",
         "vasak-panel",
         "vasak-desktop",

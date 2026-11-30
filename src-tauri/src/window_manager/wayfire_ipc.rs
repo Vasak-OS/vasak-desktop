@@ -181,7 +181,7 @@ fn socket_candidates() -> Vec<PathBuf> {
         if let Ok(entries) = std::fs::read_dir(&runtime_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if let Some(file_name) = path.file_name().and_then(|name| name.to_str()) {
+                if let Some(file_name) = path.file_name().and_then(std::ffi::OsStr::to_str) {
                     if file_name.starts_with("wayfire-") && file_name.ends_with(".socket") {
                         candidates.push(path);
                     }

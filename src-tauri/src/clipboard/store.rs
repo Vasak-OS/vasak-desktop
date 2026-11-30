@@ -123,7 +123,9 @@ static STORE: LazyLock<Mutex<Store>> = LazyLock::new(|| {
 fn lock() -> std::sync::MutexGuard<'static, Store> {
     // Un pánico con el mutex tomado no deja el historial en un estado a medias:
     // es un `VecDeque` y un contador. Mejor seguir que arrastrar el veneno.
-    STORE.lock().unwrap_or_else(|poison| poison.into_inner())
+    STORE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Guarda `text` al frente del historial (dedup + tope). Lo llama el vigía.

@@ -122,7 +122,7 @@ fn normalizar(valor: &str) -> String {
     valor
         .chars()
         .filter(|c| c.is_alphanumeric())
-        .flat_map(|c| c.to_lowercase())
+        .flat_map(char::to_lowercase)
         .collect()
 }
 
@@ -324,7 +324,10 @@ mod tests {
         assert!(cupo().try_acquire().is_err(), "el que sobra no entra");
 
         drop(tomados);
-        assert!(cupo().try_acquire().is_ok(), "y al liberarse vuelve a entrar");
+        assert!(
+            cupo().try_acquire().is_ok(),
+            "y al liberarse vuelve a entrar"
+        );
     }
 
     #[test]
