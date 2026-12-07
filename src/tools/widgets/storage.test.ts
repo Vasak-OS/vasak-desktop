@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { WidgetPlacement } from './catalog';
 import {
 	isPrimaryMonitor,
+	migrateWidgetsConfig,
 	monitorLabel,
 	PRIMARY_MONITOR,
 	readMonitorWidgets,
@@ -120,5 +121,45 @@ describe('guardar el layout de una salida', () => {
 			desktop: { widgetsByMonitor: Record<string, unknown> };
 		};
 		expect(next.desktop.widgetsByMonitor.desktop_1).toEqual([placement('uno')]);
+	});
+});
+
+describe('migración de la cuadrícula a celdas de 60', () => {
+	// Un layout viejo, en celdas de 120, sin marcador de versión.
+	const viejo = {
+		desktop: {
+			widgets: [{ id: 'clock', type: 'clock', x: 3, y: 2, w: 4, h: 2 }],
+			widgetsByMonitor: {
+				desktop_1: [{ id: 'cal', type: 'calendar', x: 1, y: 1, w: 3, h: 4 }],
+			},
+		},
+	};
+
+	test('duplica el tamaño y recoloca el origen de la salida principal', () => {
+		const { config, changed } = migrateWidgetsConfig(viejo);
+		expect(changed).toBe(true);
+		const desktop = (config.desktop as { widgets: WidgetPlacement[] }).widgets;
+		// x → 2x-1, y → 2y-1, w → 2w, h → 2h: el reloj conserva su rectángulo físico.
+		expect(desktop[0]).toMatchObject({ x: 5, y: 3, w: 8, h: 4 });
+	});
+
+	test('convierte también las salidas secundarias', () => {
+		const { config } = migrateWidgetsConfig(viejo);
+		const byMonitor = (config.desktop as { widgetsByMonitor: Record<string, WidgetPlacement[]> })
+			.widgetsByMonitor;
+		expect(byMonitor.desktop_1[0]).toMatchObject({ x: 1, y: 1, w: 6, h: 8 });
+	});
+
+	test('marca la versión para no volver a migrar (idempotente)', () => {
+		const una = migrateWidgetsConfig(viejo);
+		expect((una.config.desktop as { widgetsGridVersion: number }).widgetsGridVersion).toBe(2);
+		const dos = migrateWidgetsConfig(una.config);
+		expect(dos.changed).toBe(false);
+		expect(dos.config).toEqual(una.config);
+	});
+
+	test('un escritorio sin nada guardado no se toca', () => {
+		expect(migrateWidgetsConfig({}).changed).toBe(false);
+		expect(migrateWidgetsConfig({ desktop: {} }).changed).toBe(false);
 	});
 });

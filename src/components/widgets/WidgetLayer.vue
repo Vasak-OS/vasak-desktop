@@ -27,7 +27,12 @@ import {
 	type WidgetPlacement,
 	type WidgetType,
 } from '@/tools/widgets/catalog';
-import { monitorLabel, readMonitorWidgets, withMonitorWidgets } from '@/tools/widgets/storage';
+import {
+	migrateWidgetsConfig,
+	monitorLabel,
+	readMonitorWidgets,
+	withMonitorWidgets,
+} from '@/tools/widgets/storage';
 import { logError } from '@/utils/logger';
 
 /**
@@ -144,8 +149,13 @@ const options = computed<WidgetOption[]>(() => {
 function applyConfig() {
 	if (!measured.value) return;
 
+	// Se migra al leer para que, aun antes de que la escritura de abajo persista,
+	// lo guardado en celdas de 120 se muestre ya en las de 60. Es idempotente:
+	// una vez marcado como versión 2, no vuelve a tocar nada.
+	const { config: migrated } = migrateWidgetsConfig(props.config);
+
 	placements.value = resolveLayout(
-		readMonitorWidgets(props.config, monitor.value),
+		readMonitorWidgets(migrated, monitor.value),
 		grid.value.columns,
 		grid.value.rows
 	);
@@ -332,6 +342,16 @@ async function openEditing(event: MouseEvent) {
 let observer: ResizeObserver | null = null;
 
 onMounted(() => {
+	// Lo guardado en celdas de 120 se convierte una vez a las de 60 y se
+	// persiste. `applyConfig` ya migra al leer, así que la vista no espera a esto;
+	// esta escritura sólo lo deja durable. Idempotente por la versión guardada.
+	const { config: migrated, changed } = migrateWidgetsConfig(props.config);
+	if (changed) {
+		writeConfig(migrated as VSKConfig).catch((error) => {
+			logError(`No se pudo migrar la disposición de widgets: ${error}`);
+		});
+	}
+
 	// Primero medir: leer la configuración antes acomodaba todo en una
 	// cuadrícula de 1×1. `measure` ya la aplica cuando no hay nada puesto.
 	measure();
