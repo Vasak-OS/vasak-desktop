@@ -53,6 +53,6 @@ describe('el widget de estadísticas', () => {
 
 	test('está en el catálogo', () => {
 		expect(WIDGETS.system.unique).toBe(true);
-		expect(WIDGETS.system.min.h).toBe(1);
+		expect(WIDGETS.system.min.h).toBe(2);
 	});
 });

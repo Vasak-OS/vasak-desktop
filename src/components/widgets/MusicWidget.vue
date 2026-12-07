@@ -37,7 +37,7 @@ import { formatDuration, playbackStateOf, sectionsFor } from '@/utils/playback';
  * (`MusicAppletView`): el disco que gira (`SpinningCover`, con el aro de avance),
  * la barra (`SeekBar`), y los controles de la librería —no dibujados a mano
  * (decisión 8)—. No es la tarjeta entera porque el widget por omisión es una
- * **fila** (4×1, 120 px de alto) y la tarjeta no entra ahí; la forma del widget
+ * **fila** (8×2, 120 px de alto) y la tarjeta no entra ahí; la forma del widget
  * no cambia (decisión 3): se arma con las mismas piezas y así se ve igual. Según
  * el alto de la celda van apareciendo la barra, el álbum y los extras. Los datos
  * son los de `useMusicPlayer`, el mismo camino a MPRIS que el panel y el applet.
