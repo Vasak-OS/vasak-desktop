@@ -75,3 +75,82 @@ export function withMonitorWidgets(
 	};
 	return { ...current, desktop: { ...desktop, widgetsByMonitor: byMonitor } };
 }
+
+/**
+ * Versión del formato de la cuadrícula. 1 (o ausente) son celdas de 120; 2 son
+ * las de 60. Lo guardado antes de achicar la celda está en unidades de 120.
+ */
+export const WIDGETS_GRID_VERSION = 2;
+
+/**
+ * Pasa un widget guardado de las celdas de 120 a las de 60, conservando su
+ * rectángulo físico: una celda vieja son dos nuevas, así que el tamaño se
+ * duplica y el origen 1-based se recoloca (`x` → `2x-1`). Sin esto, lo ya
+ * puesto se vería a la mitad —un calendario que mostraba la agenda deja de
+ * tener alto para ella—.
+ */
+function toFineGrid(placement: WidgetPlacement): WidgetPlacement {
+	const ok = (value: unknown): value is number =>
+		typeof value === 'number' && Number.isFinite(value);
+	if (!ok(placement?.x) || !ok(placement?.y) || !ok(placement?.w) || !ok(placement?.h)) {
+		// `resolveLayout` ya descarta lo que no es un widget; no lo tocamos.
+		return placement;
+	}
+	return {
+		...placement,
+		x: placement.x * 2 - 1,
+		y: placement.y * 2 - 1,
+		w: placement.w * 2,
+		h: placement.h * 2,
+	};
+}
+
+const convertList = (value: unknown): unknown =>
+	Array.isArray(value)
+		? value.map((item) =>
+				item && typeof item === 'object' ? toFineGrid(item as WidgetPlacement) : item
+			)
+		: value;
+
+/**
+ * Convierte, una sola vez, el config guardado en celdas de 120 al de 60.
+ *
+ * Es idempotente por `desktop.widgetsGridVersion`: ya migrado, devuelve el
+ * config igual y `changed: false`. Convierte la salida principal y todas las
+ * secundarias en una pasada, así escribir el resultado desde cualquier ventana
+ * deja lo mismo. Un escritorio sin nada guardado no se toca.
+ */
+export function migrateWidgetsConfig(config: unknown): {
+	config: Record<string, unknown>;
+	changed: boolean;
+} {
+	const current = (config as Record<string, unknown>) ?? {};
+	const desktop = (current.desktop as Record<string, unknown>) ?? {};
+	const version = typeof desktop.widgetsGridVersion === 'number' ? desktop.widgetsGridVersion : 1;
+
+	const byMonitorRaw = desktop.widgetsByMonitor as Record<string, unknown> | undefined;
+	const hadLayouts = desktop.widgets !== undefined || byMonitorRaw !== undefined;
+
+	if (version >= WIDGETS_GRID_VERSION || !hadLayouts) {
+		return { config: current, changed: false };
+	}
+
+	const byMonitor = byMonitorRaw
+		? Object.fromEntries(
+				Object.entries(byMonitorRaw).map(([key, value]) => [key, convertList(value)])
+			)
+		: byMonitorRaw;
+
+	return {
+		config: {
+			...current,
+			desktop: {
+				...desktop,
+				...(desktop.widgets !== undefined ? { widgets: convertList(desktop.widgets) } : {}),
+				...(byMonitor !== undefined ? { widgetsByMonitor: byMonitor } : {}),
+				widgetsGridVersion: WIDGETS_GRID_VERSION,
+			},
+		},
+		changed: true,
+	};
+}

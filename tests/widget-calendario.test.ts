@@ -23,7 +23,7 @@ const evento = (id: string, start: string, all_day = false): CalendarOccurrence 
 
 describe('el widget de calendario', () => {
 	test('está en el catálogo con un mínimo que deja ver el mes', () => {
-		expect(WIDGETS.calendar.min).toEqual({ w: 3, h: 3 });
+		expect(WIDGETS.calendar.min).toEqual({ w: 6, h: 6 });
 		expect(WIDGETS.calendar.unique).toBe(true);
 	});
 

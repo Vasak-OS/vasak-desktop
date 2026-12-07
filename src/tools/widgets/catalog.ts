@@ -7,8 +7,12 @@
  * proporcionales el reloj se vería gigante en un monitor grande y apretado en
  * uno chico.
  */
-export const CELL_SIZE = 120;
-export const CELL_GAP = 12;
+// Celda chica a propósito: con celdas de 120 cada paso de redimensionado saltaba
+// 120px y el crecimiento de los widgets era brusco. Con 60 hay el doble de
+// posiciones y el resize avanza de a la mitad, así que se acomoda más fino. Los
+// tamaños de WIDGETS están en estas celdas, por eso son el doble que con 120.
+export const CELL_SIZE = 60;
+export const CELL_GAP = 6;
 
 /** El margen que se deja libre en los bordes, para que nada quede pegado. */
 export const GRID_PADDING = 24;
@@ -50,10 +54,10 @@ export const WIDGETS: Record<WidgetType, WidgetDefinition> = {
 		labelKey: 'widgets.clock.name',
 		descriptionKey: 'widgets.clock.description',
 		icon: 'clock-symbolic',
-		// Cuatro de ancho: con tres, la hora en grande no entraba y se cortaba.
-		default: { w: 4, h: 2 },
-		min: { w: 2, h: 1 },
-		max: { w: 6, h: 3 },
+		// Ocho de ancho: con seis, la hora en grande no entraba y se cortaba.
+		default: { w: 8, h: 4 },
+		min: { w: 4, h: 2 },
+		max: { w: 12, h: 6 },
 		unique: true,
 	},
 	music: {
@@ -61,13 +65,13 @@ export const WIDGETS: Record<WidgetType, WidgetDefinition> = {
 		labelKey: 'widgets.music.name',
 		descriptionKey: 'widgets.music.description',
 		icon: 'multimedia-player-symbolic',
-		// Una sola fila alcanza: la portada al costado, y el título, el artista
+		// Dos filas alcanzan: la portada al costado, y el título, el artista
 		// y los tres botones apilados al lado (vasak-desktop#176). Antes el
-		// mínimo era de dos filas y por eso no se podía achicar —y el ancho
-		// mínimo de dos celdas dejaba los botones sin lugar—.
-		default: { w: 4, h: 1 },
-		min: { w: 3, h: 1 },
-		max: { w: 8, h: 3 },
+		// mínimo era de cuatro filas y por eso no se podía achicar —y el ancho
+		// mínimo de cuatro celdas dejaba los botones sin lugar—.
+		default: { w: 8, h: 2 },
+		min: { w: 6, h: 2 },
+		max: { w: 16, h: 6 },
 		unique: true,
 	},
 	weather: {
@@ -75,13 +79,13 @@ export const WIDGETS: Record<WidgetType, WidgetDefinition> = {
 		labelKey: 'widgets.weather.name',
 		descriptionKey: 'widgets.weather.description',
 		icon: 'weather-few-clouds-symbolic',
-		default: { w: 3, h: 3 },
-		min: { w: 2, h: 1 },
-		max: { w: 5, h: 4 },
+		default: { w: 6, h: 6 },
+		min: { w: 4, h: 2 },
+		max: { w: 10, h: 8 },
 		// El extendido es el que ya existía; el del día es el resumen de hoy.
 		variants: [
-			{ id: 'extended', labelKey: 'widgets.weather.extended', size: { w: 3, h: 3 } },
-			{ id: 'today', labelKey: 'widgets.weather.today', size: { w: 2, h: 1 } },
+			{ id: 'extended', labelKey: 'widgets.weather.extended', size: { w: 6, h: 6 } },
+			{ id: 'today', labelKey: 'widgets.weather.today', size: { w: 4, h: 2 } },
 		],
 		unique: true,
 	},
@@ -90,10 +94,10 @@ export const WIDGETS: Record<WidgetType, WidgetDefinition> = {
 		labelKey: 'widgets.calendar.name',
 		descriptionKey: 'widgets.calendar.description',
 		icon: 'x-office-calendar-symbolic',
-		// Tres de alto es el mes solo; con cuatro suma los eventos de hoy.
-		default: { w: 3, h: 3 },
-		min: { w: 3, h: 3 },
-		max: { w: 5, h: 5 },
+		// Seis de alto es el mes solo; con ocho suma los eventos de hoy.
+		default: { w: 6, h: 6 },
+		min: { w: 6, h: 6 },
+		max: { w: 10, h: 10 },
 		unique: true,
 	},
 	tasks: {
@@ -101,9 +105,9 @@ export const WIDGETS: Record<WidgetType, WidgetDefinition> = {
 		labelKey: 'widgets.tasks.name',
 		descriptionKey: 'widgets.tasks.description',
 		icon: 'view-task-symbolic',
-		default: { w: 3, h: 2 },
-		min: { w: 2, h: 2 },
-		max: { w: 5, h: 5 },
+		default: { w: 6, h: 4 },
+		min: { w: 4, h: 4 },
+		max: { w: 10, h: 10 },
 		unique: true,
 	},
 	system: {
@@ -111,10 +115,10 @@ export const WIDGETS: Record<WidgetType, WidgetDefinition> = {
 		labelKey: 'widgets.system.name',
 		descriptionKey: 'widgets.system.description',
 		icon: 'utilities-system-monitor-symbolic',
-		// Una fila deja CPU y memoria; con dos entran también red y temperatura.
-		default: { w: 3, h: 2 },
-		min: { w: 2, h: 1 },
-		max: { w: 5, h: 3 },
+		// Dos filas dejan CPU y memoria; con cuatro entran también red y temperatura.
+		default: { w: 6, h: 4 },
+		min: { w: 4, h: 2 },
+		max: { w: 10, h: 6 },
 		unique: true,
 	},
 	files: {
@@ -122,9 +126,9 @@ export const WIDGETS: Record<WidgetType, WidgetDefinition> = {
 		labelKey: 'widgets.files.name',
 		descriptionKey: 'widgets.files.description',
 		icon: 'user-desktop-symbolic',
-		default: { w: 5, h: 5 },
-		min: { w: 2, h: 2 },
-		max: { w: 12, h: 10 },
+		default: { w: 10, h: 10 },
+		min: { w: 4, h: 4 },
+		max: { w: 24, h: 20 },
 		unique: true,
 	},
 };
@@ -178,11 +182,10 @@ export function clampToGrid(
 /**
  * Acomoda una disposición entera a la cuadrícula, sin dejar widgets pisados.
  *
- * Acomodar de a uno no alcanza, y el caso lo mostró la revisión del PR: en
- * 1366×768 la cuadrícula tiene 10 columnas y 5 filas; el reloj ocupa las filas
- * 3 y 4, y la música —que estaba en la fila 5 con dos de alto— se acomoda a la
- * fila 4 para entrar, quedando encima del reloj. Y esa disposición pisada se
- * guardaba.
+ * Acomodar de a uno no alcanza, y el caso lo mostró la revisión del PR: en una
+ * pantalla más chica, un widget de abajo que se sube para entrar puede terminar
+ * encima de otro ya ubicado —el reloj, por ejemplo—. Y esa disposición pisada
+ * se guardaba.
  *
  * Acá cada widget se acomoda y, si cae sobre otro ya ubicado, se lo manda al
  * primer hueco libre. El que no tiene dónde entrar se descarta: es una pantalla
