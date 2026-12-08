@@ -629,6 +629,7 @@ widgets:
     name: Calendar
     description: The month with your events
     noEventsToday: No events today
+    unavailable: The calendar is unavailable
     allDay: All day
   system:
     name: System

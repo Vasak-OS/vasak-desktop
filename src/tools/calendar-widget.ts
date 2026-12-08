@@ -39,7 +39,22 @@ export function agendaFromReply(reply: CalendarReply | null | undefined): Calend
 	);
 }
 
+/**
+ * Si el almacén no entregó una lista lista: no disponible, sin permiso o con un
+ * error. Con `null` —todavía sin respuesta— no es «no disponible», sólo que aún
+ * no llegó, así que no se muestra el cartel. Una lista vacía y lista no es esto:
+ * eso es «hoy no tenés eventos».
+ */
+export function agendaUnavailable(reply: CalendarReply | null): boolean {
+	return reply !== null && reply.state !== 'ready';
+}
+
 /** Hoy como fecha ISO local, para el calendario. */
 export function todayIso(now = new Date()): IsoDate {
 	return toIsoDate(now);
+}
+
+/** Si cambió el día desde la fecha guardada (cruce de medianoche con el widget montado). */
+export function dayChanged(stored: IsoDate, now = new Date()): boolean {
+	return todayIso(now) !== stored;
 }

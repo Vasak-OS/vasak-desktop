@@ -10,10 +10,21 @@
  */
 import { useI18n } from '@vasakgroup/tauri-plugin-i18n';
 import { type IsoDate, type IsoMonth, MonthCalendar, monthOf } from '@vasakgroup/vue-libvasak';
-import { computed, onMounted, ref } from 'vue';
-import { CALENDAR_CHANGED, calendarOccurrences } from '@/services/calendar.service';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+import {
+	CALENDAR_CHANGED,
+	type CalendarReply,
+	calendarOccurrences,
+} from '@/services/calendar.service';
 import { localeTag, marksFromReply, weekStartFor } from '@/tools/calendar-sheet';
-import { agendaFromReply, showsAgenda, todayIso, todayRange } from '@/tools/calendar-widget';
+import {
+	agendaFromReply,
+	agendaUnavailable,
+	dayChanged,
+	showsAgenda,
+	todayIso,
+	todayRange,
+} from '@/tools/calendar-widget';
 import { useBoxSize } from '@/tools/composables/useBoxSize';
 import { gridRange } from '@/tools/date-board';
 import { useSharedEvent } from '@/tools/event.bus';
@@ -30,7 +41,9 @@ const month = ref<IsoMonth>(monthOf(today.value));
 const language = computed(() => localeTag(locale.value));
 const weekStart = computed(() => weekStartFor(locale.value));
 const marked = ref<IsoDate[]>([]);
-const agenda = ref(agendaFromReply(null));
+const agendaReply = ref<CalendarReply | null>(null);
+const agenda = computed(() => agendaFromReply(agendaReply.value));
+const unavailable = computed(() => agendaUnavailable(agendaReply.value));
 
 /** El último pedido de cada tipo: una respuesta que llega tarde no pisa a la nueva. */
 let marksRequest = 0;
@@ -52,9 +65,9 @@ async function loadMarks(): Promise<void> {
 async function loadAgenda(): Promise<void> {
 	const { from, to } = todayRange(new Date());
 	try {
-		agenda.value = agendaFromReply(await calendarOccurrences(from, to));
+		agendaReply.value = await calendarOccurrences(from, to);
 	} catch (error) {
-		agenda.value = [];
+		agendaReply.value = { state: 'failed', detail: String(error) };
 		logError('[widget-calendario] no se pudieron leer los eventos de hoy:', error);
 	}
 }
@@ -70,9 +83,27 @@ function timeOf(start: string): string {
 	return new Date(start).toLocaleTimeString(language.value, { hour: '2-digit', minute: '2-digit' });
 }
 
+/**
+ * El escritorio deja el widget montado por días. Sin esto, al cruzar la
+ * medianoche el día resaltado y la agenda se quedan en los de ayer hasta que el
+ * sincronizador mande algo. Un minuto alcanza: es una comparación de dos fechas.
+ */
+const DAY_CHECK_MS = 60_000;
+let dayTimer: ReturnType<typeof setInterval> | undefined;
+
+function onDayRollover(): void {
+	if (!dayChanged(today.value)) return;
+	today.value = todayIso();
+	void loadAgenda();
+}
+
 onMounted(() => {
 	void loadMarks();
 	void loadAgenda();
+	dayTimer = setInterval(onDayRollover, DAY_CHECK_MS);
+});
+onUnmounted(() => {
+	if (dayTimer !== undefined) clearInterval(dayTimer);
 });
 useSharedEvent(CALENDAR_CHANGED, () => {
 	void loadMarks();
@@ -97,8 +128,11 @@ useSharedEvent(CALENDAR_CHANGED, () => {
       :today-label="t('views.dateBoard.today')"
       @update:month="showMonth"
     />
-    <ul v-if="withAgenda" class="m-0 min-h-0 flex-1 list-none overflow-hidden p-0" data-calendar-agenda>
-      <li v-if="agenda.length === 0" class="truncate text-[clamp(0.65rem,3.4cqmin,0.9rem)] text-tx-muted">
+    <ul v-if="withAgenda" class="m-0 min-h-0 flex-1 list-none overflow-y-auto p-0" data-calendar-agenda>
+      <li v-if="unavailable" class="truncate text-[clamp(0.65rem,3.4cqmin,0.9rem)] text-tx-muted" data-agenda-unavailable>
+        {{ t('widgets.calendar.unavailable') }}
+      </li>
+      <li v-else-if="agenda.length === 0" class="truncate text-[clamp(0.65rem,3.4cqmin,0.9rem)] text-tx-muted">
         {{ t('widgets.calendar.noEventsToday') }}
       </li>
       <li

@@ -629,6 +629,7 @@ widgets:
     name: Calendario
     description: El mes con tus eventos
     noEventsToday: Hoy no tenés eventos
+    unavailable: El calendario no está disponible
     allDay: Todo el día
   system:
     name: Sistema
