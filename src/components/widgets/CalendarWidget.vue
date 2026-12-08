@@ -104,7 +104,8 @@ useSharedEvent(CALENDAR_CHANGED, () => {
       <li
         v-for="entry in agenda"
         :key="entry.occurrence_id"
-        class="flex min-w-0 items-baseline gap-[2cqmin] text-[clamp(0.65rem,3.4cqmin,0.9rem)] text-tx-main"
+        class="flex min-w-0 items-baseline text-[clamp(0.65rem,3.4cqmin,0.9rem)] text-tx-main"
+        style="column-gap: 0.45rem"
       >
         <span class="shrink-0 tabular-nums text-tx-muted">{{ entry.all_day ? t('widgets.calendar.allDay') : timeOf(entry.start) }}</span>
         <span class="truncate">{{ entry.title }}</span>

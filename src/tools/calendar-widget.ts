@@ -8,8 +8,15 @@
 import { type IsoDate, toIsoDate } from '@vasakgroup/vue-libvasak';
 import type { CalendarOccurrence, CalendarReply } from '@/services/calendar.service';
 
-/** Cuánto alto pide la lista de hoy, debajo del mes: cuatro filas de la cuadrícula. */
-export const AGENDA_MIN_HEIGHT = 500;
+/**
+ * Cuánto alto pide la lista de hoy, debajo del mes.
+ *
+ * El widget por omisión es de 6×6 (390 px); por encima de este piso la lista de
+ * hoy aparece debajo del mes y llena el alto que, con el umbral anterior (500),
+ * quedaba vacío al tamaño por omisión. Más abajo —una celda recortada a
+ * propósito— sólo el mes.
+ */
+export const AGENDA_MIN_HEIGHT = 380;
 
 /** Si la caja tiene lugar para la lista de hoy debajo del mes. */
 export function showsAgenda(height: number): boolean {
