@@ -47,6 +47,7 @@ const unavailable = computed(() => agendaUnavailable(agendaReply.value));
 
 /** El último pedido de cada tipo: una respuesta que llega tarde no pisa a la nueva. */
 let marksRequest = 0;
+let agendaRequest = 0;
 
 async function loadMarks(): Promise<void> {
 	const range = gridRange(month.value, weekStart.value);
@@ -64,9 +65,12 @@ async function loadMarks(): Promise<void> {
 
 async function loadAgenda(): Promise<void> {
 	const { from, to } = todayRange(new Date());
+	const mine = ++agendaRequest;
 	try {
-		agendaReply.value = await calendarOccurrences(from, to);
+		const reply = await calendarOccurrences(from, to);
+		if (mine === agendaRequest) agendaReply.value = reply;
 	} catch (error) {
+		if (mine !== agendaRequest) return;
 		agendaReply.value = { state: 'failed', detail: String(error) };
 		logError('[widget-calendario] no se pudieron leer los eventos de hoy:', error);
 	}
