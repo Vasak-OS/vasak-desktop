@@ -33,6 +33,14 @@ describe('el widget de calendario', () => {
 		expect(showsAgenda(Number.NaN)).toBe(false);
 	});
 
+	test('el widget por omisión (6×6, 390 px) ya muestra la lista de hoy', () => {
+		expect(showsAgenda(390)).toBe(true);
+	});
+
+	test('una caja apenas por debajo del piso (379 px) muestra sólo el mes', () => {
+		expect(showsAgenda(379)).toBe(false);
+	});
+
 	test('el rango de hoy dura un día', () => {
 		const { from, to } = todayRange(new Date(2026, 9, 21, 15, 30));
 		expect(new Date(to).getTime() - new Date(from).getTime()).toBe(24 * 3600 * 1000);

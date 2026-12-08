@@ -19,6 +19,7 @@ import {
 	memoryPercent,
 	type StatTile,
 	type SystemStats,
+	spansFullRow,
 	visibleTiles,
 } from '@/tools/system-stats';
 import { logError } from '@/utils/logger';
@@ -62,6 +63,9 @@ const tiles = computed(() =>
 	visibleTiles(height.value, width.value, stats.value?.temperature_c != null)
 );
 
+/** Una o dos columnas: la grilla sigue a la caja, no a la ventana. */
+const columns = computed(() => (width.value > 0 && width.value < 240 ? 1 : 2));
+
 const memory = computed(() => (stats.value ? memoryPercent(stats.value) : 0));
 
 /** Cada mosaico: su nombre, el número grande y, si lo tiene, el nivel de la barra. */
@@ -83,17 +87,22 @@ const content = computed<Record<StatTile, { label: string; value: string; level?
 
 <template>
   <!-- Mosaicos en una grilla de una o dos columnas: la grilla sigue a la caja,
-       no a la ventana. -->
+       no a la ventana. Las filas se reparten el alto en partes iguales y cada
+       mosaico es una tarjeta que la llena, así no queda el hueco que dejaba el
+       contenido de una línea centrado en una fila estirada. Si el número de
+       mosaicos es impar, el último ocupa las dos columnas para no dejar un
+       hueco al costado. -->
   <div
     ref="box"
-    class="grid h-full w-full content-center gap-[3cqmin] overflow-hidden p-[4cqmin]"
-    :class="width > 0 && width < 240 ? 'grid-cols-1' : 'grid-cols-2'"
+    class="grid h-full w-full gap-[3cqmin] overflow-hidden p-[4cqmin]"
+    :class="columns === 1 ? 'grid-cols-1' : 'grid-cols-2'"
     data-system-stats
   >
     <div
-      v-for="tile in tiles"
+      v-for="(tile, i) in tiles"
       :key="tile"
-      class="flex min-w-0 flex-col justify-center gap-[1cqmin]"
+      class="flex min-w-0 flex-col justify-center gap-[1cqmin] rounded-corner-m border border-ui-line bg-ui-surface/70 p-[3cqmin]"
+      :style="spansFullRow(i, tiles.length, columns) ? { gridColumn: '1 / -1' } : {}"
       :data-stat="tile"
     >
       <span class="truncate text-[clamp(0.6rem,6cqmin,0.8rem)] text-tx-muted">{{ content[tile].label }}</span>

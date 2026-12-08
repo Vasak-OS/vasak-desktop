@@ -57,3 +57,14 @@ export function visibleTiles(height: number, width: number, hasTemperature: bool
 	const rows = height >= 200 ? 2 : 1;
 	return all.slice(0, perRow * rows);
 }
+
+/**
+ * Si un mosaico ocupa las dos columnas.
+ *
+ * Con una cantidad impar de mosaicos en dos columnas, el último quedaría solo en
+ * su fila con una celda vacía al costado; ocupando las dos columnas la llena. En
+ * una sola columna no hay costado que llenar.
+ */
+export function spansFullRow(index: number, count: number, columns: number): boolean {
+	return columns === 2 && count % 2 === 1 && index === count - 1;
+}

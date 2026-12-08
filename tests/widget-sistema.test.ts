@@ -3,6 +3,7 @@ import {
 	cpuPercent,
 	formatRate,
 	memoryPercent,
+	spansFullRow,
 	type SystemStats,
 	visibleTiles,
 } from '../src/tools/system-stats';
@@ -54,5 +55,21 @@ describe('el widget de estadísticas', () => {
 	test('está en el catálogo', () => {
 		expect(WIDGETS.system.unique).toBe(true);
 		expect(WIDGETS.system.min.h).toBe(2);
+	});
+});
+
+describe('el último mosaico impar del widget de sistema', () => {
+	test('ocupa toda la fila si la cantidad es impar y hay dos columnas', () => {
+		expect(spansFullRow(2, 3, 2)).toBe(true);
+		expect(spansFullRow(0, 3, 2)).toBe(false);
+		expect(spansFullRow(1, 3, 2)).toBe(false);
+	});
+
+	test('con cantidad par ningún mosaico ocupa toda la fila', () => {
+		for (const i of [0, 1, 2, 3]) expect(spansFullRow(i, 4, 2)).toBe(false);
+	});
+
+	test('en una sola columna nunca hace falta ocupar toda la fila', () => {
+		expect(spansFullRow(2, 3, 1)).toBe(false);
 	});
 });
