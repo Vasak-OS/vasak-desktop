@@ -3,6 +3,8 @@ import type { CalendarOccurrence } from '../src/services/calendar.service';
 import {
 	AGENDA_MIN_HEIGHT,
 	agendaFromReply,
+	agendaUnavailable,
+	dayChanged,
 	showsAgenda,
 	todayRange,
 } from '../src/tools/calendar-widget';
@@ -63,5 +65,34 @@ describe('el widget de calendario', () => {
 	test('sin respuesta lista no hay lista', () => {
 		expect(agendaFromReply(null)).toEqual([]);
 		expect(agendaFromReply({ state: 'denied' })).toEqual([]);
+	});
+
+	test('los estados sin lista no devuelven eventos', () => {
+		expect(agendaFromReply({ state: 'unavailable' })).toEqual([]);
+		expect(agendaFromReply({ state: 'failed', detail: 'x' })).toEqual([]);
+	});
+
+	test('la agenda no está «no disponible» mientras no hay respuesta', () => {
+		expect(agendaUnavailable(null)).toBe(false);
+	});
+
+	test('un día sin eventos no es «no disponible»', () => {
+		expect(agendaUnavailable({ state: 'ready', entries: [], truncated: false })).toBe(false);
+	});
+
+	test('sin calendario, sin permiso o con error la agenda es «no disponible»', () => {
+		expect(agendaUnavailable({ state: 'unavailable' })).toBe(true);
+		expect(agendaUnavailable({ state: 'denied' })).toBe(true);
+		expect(agendaUnavailable({ state: 'failed', detail: 'x' })).toBe(true);
+	});
+
+	test('el mismo día, a cualquier hora, no cuenta como cambio de día', () => {
+		expect(dayChanged('2026-10-21', new Date(2026, 9, 21, 0, 0, 1))).toBe(false);
+		expect(dayChanged('2026-10-21', new Date(2026, 9, 21, 23, 59, 59))).toBe(false);
+	});
+
+	test('al cruzar la medianoche el día cambió', () => {
+		expect(dayChanged('2026-10-21', new Date(2026, 9, 22, 0, 0, 0))).toBe(true);
+		expect(dayChanged('2026-10-21', new Date(2026, 10, 1, 12))).toBe(true);
 	});
 });
