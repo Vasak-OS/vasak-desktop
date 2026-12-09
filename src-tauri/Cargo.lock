@@ -5342,9 +5342,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-power-profiles"
-version = "2.0.0"
+version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4819805f6b8cf391d44b73e83ee12c6f29f677d391d99b7671fd32bc0868eee6"
+checksum = "6cb2974d9bb9e7aa78cd6dce442356de6958f71e4be4444211fa52bbd1f6442d"
 dependencies = [
  "futures-util",
  "log",
@@ -5377,22 +5377,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "windows-sys 0.60.2",
-]
-
-[[package]]
-name = "tauri-plugin-single-instance"
-version = "2.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "726b6da0dd5bd1344f84f4108a622c07d01923baacb5c803a605189672c5352f"
-dependencies = [
- "serde",
- "serde_json",
- "tauri",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "windows-sys 0.61.2",
- "zbus 5.19.0",
 ]
 
 [[package]]
@@ -5440,9 +5424,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-vsk-journal"
-version = "2.0.1"
+version = "2.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46133f899de1a30d24e46e1ecbbe2e885aa087cd6e1819b642be60664b71e592"
+checksum = "b9da1364b04f7fa9a8ad8f6da70bf2da2ae135d911f2ae65c210b1abb7a51b79"
 dependencies = [
  "serde",
  "tauri",
@@ -5452,9 +5436,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-vsk-store"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f11d1eb7e20821cdfab7c3bddd0df8a6a64d1321b74c3db7bc4d3b426d72772"
+checksum = "5ad7a3c990a6b0c66a52dcab12151a2b9f7d2a1da434591ac28d8d594bd91e2d"
 dependencies = [
  "futures-util",
  "serde",
@@ -6157,7 +6141,6 @@ dependencies = [
  "tauri-plugin-positioner",
  "tauri-plugin-power-profiles",
  "tauri-plugin-shell",
- "tauri-plugin-single-instance",
  "tauri-plugin-user-data",
  "tauri-plugin-vicons",
  "tauri-plugin-vsk-contextual-menu",
@@ -6169,7 +6152,6 @@ dependencies = [
  "uuid",
  "wayland-client",
  "wayland-protocols",
- "wayland-protocols-wlr",
  "webkit2gtk",
  "zbus 4.4.0",
  "zvariant 4.2.0",
@@ -6353,19 +6335,6 @@ dependencies = [
  "bitflags 2.13.2",
  "wayland-backend",
  "wayland-client",
- "wayland-scanner",
-]
-
-[[package]]
-name = "wayland-protocols-wlr"
-version = "0.3.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb04e52f7836d7c7976c78ca0250d61e33873c34156a2a1fc9474828ec268234"
-dependencies = [
- "bitflags 2.13.2",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols",
  "wayland-scanner",
 ]
 
