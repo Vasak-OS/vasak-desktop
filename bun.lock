@@ -19,7 +19,7 @@
         "@vasakgroup/plugin-vicons": "^2.2.3",
         "@vasakgroup/plugin-vsk-contextual-menu": "^2.0.3",
         "@vasakgroup/plugin-vsk-journal": "^2.0.1",
-        "@vasakgroup/plugin-vsk-store": "0.4.0",
+        "@vasakgroup/plugin-vsk-store": "^0.4.1",
         "@vasakgroup/tauri-plugin-i18n": "^2.3.2",
         "@vasakgroup/vue-libvasak": "^2.24.0",
         "pinia": "^3.0.4",
@@ -289,7 +289,7 @@
 
     "@vasakgroup/plugin-vsk-journal": ["@vasakgroup/plugin-vsk-journal@2.0.1", "", { "dependencies": { "@tauri-apps/api": "^2.11.0" } }, "sha512-rHdhG/xkRzb7tYj5T28vGOWzLfmvz2LrCB906WlDWlnIwVC+cnLIdDz5I28VHad778s5eB4zhMgsiazRLVh8ZQ=="],
 
-    "@vasakgroup/plugin-vsk-store": ["@vasakgroup/plugin-vsk-store@0.4.0", "", { "dependencies": { "@tauri-apps/api": "^2.12.3" } }, "sha512-qrs8G1ovCUb26YP3PD9KaoNB/VMTTat+j2k0QMl8ohXs47helVyahz/V+qy0MvHobKdx5dcvzUZCjDMp83JZjQ=="],
+    "@vasakgroup/plugin-vsk-store": ["@vasakgroup/plugin-vsk-store@0.4.1", "", { "dependencies": { "@tauri-apps/api": "^2.13.0" } }, "sha512-6w+63zXOy7qzhADNBz08K6+aXHelnCHS0Y+2+vGjKNa0oj3ydzwkt5l9fZ9CHzsqj12xrxmIi9frgPqS2+r2Gg=="],
 
     "@vasakgroup/tauri-plugin-i18n": ["@vasakgroup/tauri-plugin-i18n@2.3.2", "", { "dependencies": { "@tauri-apps/api": "^2.13.0" }, "peerDependencies": { "vue": "^3.0.0" }, "optionalPeers": ["vue"] }, "sha512-Fpj5Y2Sqq9AgVeNIjr9Kk++m0csXKdtgifzTmS5RWiCzI1XEh5/YvQGFZhAa9BzwUFOJvwU0cF3HWSoKlnqL5Q=="],
 
