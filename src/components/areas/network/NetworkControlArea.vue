@@ -304,13 +304,19 @@ const refreshEthernetStatus = async () => {
 
 const refreshNetworks = async () => {
 	if (!wifiEnabled.value || !wifiAvailable.value) return;
-	loading.value = true;
+	// La rueda de carga es sólo la de la primera vez. En un refresco de fondo
+	// —los `network-changed` llegan repetidos mientras uno se conecta— no se
+	// vacía la lista: el `v-if="loading"` la reemplaza por la rueda y desmonta
+	// las tarjetas, y con ellas el diálogo de contraseña abierto. Eso cerraba la
+	// ventana a cada evento y volvía imposible conectarse.
+	const firstLoad = availableNetworks.value.length === 0;
+	if (firstLoad) loading.value = true;
 	try {
 		availableNetworks.value = await listWifiNetworks();
 	} catch (error) {
 		logError('Error refreshing networks:', error);
 	} finally {
-		loading.value = false;
+		if (firstLoad) loading.value = false;
 	}
 };
 
