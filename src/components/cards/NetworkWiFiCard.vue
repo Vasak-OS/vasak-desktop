@@ -42,6 +42,13 @@ const connectToNetwork = async () => {
 		return;
 	}
 
+	// La tarjeta ahora sobrevive a los refrescos (ya no se vuelve a montar), así
+	// que puede venir de haber estado conectada, con showManageSaved=true. En el
+	// camino de red no conectada hay que limpiarlo: si no, cuando la activación
+	// del perfil guardado falla y se cae al diálogo de contraseña, la condición
+	// del PasswordField lo oculta y no se puede escribir la clave.
+	showManageSaved.value = false;
+
 	// Verificar si hay perfil guardado con secrets
 	try {
 		const savedNetworks = await getSavedWifiNetworks();
@@ -129,7 +136,12 @@ const securityLabel = computed(() => {
 	return securityLabelMap[type] || type;
 });
 
-const signalLevel = Math.min(4, Math.max(0, Math.ceil((props.signal_strength || 0) / 25)));
+// `computed`, no un cálculo de una sola vez en setup: la tarjeta ahora se
+// reutiliza entre refrescos, así que las barras tienen que seguir a
+// `signal_strength` cuando cambia el prop.
+const signalLevel = computed(() =>
+	Math.min(4, Math.max(0, Math.ceil((props.signal_strength || 0) / 25)))
+);
 </script>
 
 <template>
