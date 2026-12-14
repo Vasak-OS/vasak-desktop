@@ -69,7 +69,10 @@ tauri-plugin-fs = "2"
 zbus = { version = "4", default-features = false, features = ["async-io"] }
 zvariant = "4"
 libc = "0.2"
-tokio = { version = "1.0", features = ["rt", "sync", "time", "net", "io-util", "fs", "process", "macros", "signal"] }
+# Retenida en ~1.53: tokio 1.54 depreca `AsyncFd::new` (unsound, I/O safety), y el
+# CI compila con `-D warnings`, así que `airplane_mode.rs` no compila. Migrar a
+# `AsyncFd::register` es un cambio aparte (vasak-desktop#302 lo deja como seguimiento).
+tokio = { version = "~1.53.2", features = ["rt", "sync", "time", "net", "io-util", "fs", "process", "macros", "signal"] }
 image = "0.25"
 percent-encoding = "2"
 futures-util = "0.3"
