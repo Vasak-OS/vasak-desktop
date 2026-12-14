@@ -92,11 +92,42 @@ export function fuzzyScore(query: string, target: string): number | null {
 	return score;
 }
 
-/** Una aplicación con su puntaje, si coincidió por nombre, y su orden de entrada. */
+/** El resultado de `bestScore`: el puntaje y si coincidió el campo principal. */
+export interface Match {
+	score: number;
+	/** `true` si coincidió el principal (el nombre); `false` si sólo el secundario. */
+	byPrimary: boolean;
+}
+
+/**
+ * El puntaje de emparejar `query` contra un texto principal y, si lo hay, uno
+ * secundario, con el **nivel** de la coincidencia (`byPrimary`), o `null` si no
+ * coincide con ninguno.
+ *
+ * El principal (el nombre) manda sobre el secundario (la descripción) por niveles,
+ * no por un descuento: quien llama ordena primero por `byPrimary` y después por
+ * puntaje. Un descuento fijo no alcanzaba —una descripción muy fuerte podía
+ * superar a un nombre flojo—. Lo usan tanto el ranking de aplicaciones como la
+ * búsqueda que mezcla proveedores (`menu-search.ts`), con la misma vara.
+ */
+export function bestScore(query: string, primary: string, secondary?: string): Match | null {
+	const q = query.trim();
+	if (q.length === 0) return null;
+
+	const primaryScore = fuzzyScore(q, primary ?? '');
+	if (primaryScore !== null) return { score: primaryScore, byPrimary: true };
+
+	const secondaryScore = secondary === undefined ? null : fuzzyScore(q, secondary);
+	if (secondaryScore !== null) return { score: secondaryScore, byPrimary: false };
+
+	return null;
+}
+
+/** Una aplicación con su puntaje, su nivel y su orden de entrada, antes de ordenar. */
 interface Scored<T> {
 	item: T;
 	score: number;
-	byName: boolean;
+	byPrimary: boolean;
 	order: number;
 }
 
@@ -105,10 +136,8 @@ interface Scored<T> {
  *
  * El nombre manda sobre la descripción **por niveles**, no por un descuento:
  * primero van todas las que coinciden por nombre, ordenadas por puntaje, y después
- * las que sólo coinciden por descripción. Un descuento fijo no alcanzaba —una
- * descripción muy fuerte podía superar a un nombre flojo—. Una consulta vacía no
- * devuelve nada; el orden original rompe los empates, así que el resultado es
- * estable.
+ * las que sólo coinciden por descripción. Una consulta vacía no devuelve nada; el
+ * orden original rompe los empates, así que el resultado es estable.
  */
 export function rankApps<T extends Rankable>(query: string, items: readonly T[]): T[] {
 	const q = query.trim();
@@ -116,19 +145,14 @@ export function rankApps<T extends Rankable>(query: string, items: readonly T[])
 
 	const scored: Scored<T>[] = [];
 	items.forEach((item, order) => {
-		const nameScore = fuzzyScore(q, item.name ?? '');
-		if (nameScore !== null) {
-			scored.push({ item, score: nameScore, byName: true, order });
-			return;
-		}
-		const descScore = fuzzyScore(q, item.description ?? '');
-		if (descScore !== null) scored.push({ item, score: descScore, byName: false, order });
+		const match = bestScore(q, item.name ?? '', item.description ?? '');
+		if (match) scored.push({ item, score: match.score, byPrimary: match.byPrimary, order });
 	});
 
 	// Nivel primero (nombre antes que sólo-descripción), después puntaje, después
 	// el orden de entrada para que sea estable.
 	scored.sort(
-		(a, b) => Number(b.byName) - Number(a.byName) || b.score - a.score || a.order - b.order
+		(a, b) => Number(b.byPrimary) - Number(a.byPrimary) || b.score - a.score || a.order - b.order
 	);
 	return scored.map((s) => s.item);
 }
