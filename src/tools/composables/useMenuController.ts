@@ -2,6 +2,8 @@ import { useI18n } from '@vasakgroup/tauri-plugin-i18n';
 import { computed, type Ref, ref, watch } from 'vue';
 import { getMenuItems } from '@/services/app.service';
 import { openSettings, toggleSessionPopup } from '@/services/window.service';
+import { rankApps } from '@/tools/fuzzy-match';
+import type { MenuApp } from '@/tools/menu-favorites';
 import { logError } from '@/utils/logger';
 
 /**
@@ -88,14 +90,12 @@ export function useMenuController() {
 
 	const appsOfCategory = computed(() => menuData.value?.[categorySelected.value]?.apps ?? []);
 
+	// Emparejamiento difuso con ranking (vasak-desktop#302): la mejor coincidencia
+	// queda arriba, y «gimp» encuentra «GNU Image Manipulation Program» sin que la
+	// subcadena esté. La lógica vive en `fuzzy-match.ts` para poder probarla sola.
 	const appsFiltred = computed(() => {
-		const allApps = menuData.value?.all?.apps ?? [];
-		const query = filter.value.toLowerCase();
-		if (!query) return [];
-		return allApps.filter(
-			(app: any) =>
-				app.name.toLowerCase().includes(query) || app.description.toLowerCase().includes(query)
-		);
+		const allApps = (menuData.value?.all?.apps ?? []) as MenuApp[];
+		return rankApps(filter.value, allApps);
 	});
 
 	const categoryEntries = computed(() => {
