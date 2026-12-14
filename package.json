@@ -1,7 +1,7 @@
 {
 	"name": "vasak-desktop",
 	"private": true,
-	"version": "1.86.13",
+	"version": "1.87.0",
 	"type": "module",
 	"engines": {
 		"bun": ">=1.2.21"
@@ -37,10 +37,10 @@
 		"@vasakgroup/vue-libvasak": "^2.24.1",
 		"pinia": "^3.0.4",
 		"vue": "^3.5.47",
-		"vue-router": "^5.7.0"
+		"vue-router": "^5.7.1"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.10",
+		"@biomejs/biome": "^2.6.11",
 		"@happy-dom/global-registrator": "^21.0.4",
 		"@tailwindcss/postcss": "^4.3.5",
 		"@tauri-apps/cli": "~2.12.6",
@@ -48,7 +48,7 @@
 		"@vitejs/plugin-vue": "^6.1.1",
 		"@vue/test-utils": "^2.6.0",
 		"happy-dom": "^21.0.4",
-		"postcss": "^8.5.34",
+		"postcss": "^8.5.35",
 		"tailwindcss": "^4.3.5",
 		"terser": "^5.51.4",
 		"typescript": "~5.9.3",
