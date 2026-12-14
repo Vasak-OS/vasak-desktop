@@ -30,13 +30,32 @@ describe('la búsqueda del menú con varios proveedores', () => {
 	test('mezcla aplicaciones y acciones ordenadas por la mejor coincidencia', () => {
 		const exacta = action('Firefox', 'exacta');
 		const floja = app('Navegador', 'Firefox', '/floja');
-		// La coincidencia por título de la acción le gana a la de descripción de la app,
-		// aunque la app venga primero en la entrada.
-		expect(bestScore('firefox', exacta.title)).toBeGreaterThan(
-			bestScore('firefox', floja.name, floja.description) ?? Number.NEGATIVE_INFINITY
-		);
+		// La coincidencia por título de la acción (nivel principal) le gana a la de
+		// descripción de la app, aunque la app venga primero en la entrada y puntúe igual.
+		const porTitulo = bestScore('firefox', exacta.title);
+		const porDescripcion = bestScore('firefox', floja.name, floja.description);
+		expect(porTitulo?.byPrimary).toBe(true);
+		expect(porDescripcion?.byPrimary).toBe(false);
 		const results = searchMenu('firefox', [floja], [exacta]);
 		expect(results.map(label)).toEqual(['action:Firefox', 'app:Navegador']);
+	});
+
+	test('una aplicación que sólo coincide por descripción queda debajo de una que coincide por nombre flojo', () => {
+		// 'art' es la descripción entera de Gallery (puntaje altísimo) pero sólo una
+		// coincidencia suelta dentro del nombre de SmartGit: manda el nivel, no el puntaje.
+		const gallery = app('Gallery', 'Art', '/gallery');
+		const smartGit = app('SmartGit', 'x', '/smartgit');
+		const results = searchMenu('art', [gallery, smartGit], []);
+		expect(results.map(label)).toEqual(['app:SmartGit', 'app:Gallery']);
+		expect(results[0]).toEqual({ kind: 'app', app: smartGit });
+		expect(results[1]).toEqual({ kind: 'app', app: gallery });
+	});
+
+	test('una acción por título flojo también le gana a una aplicación sólo por descripción', () => {
+		const gallery = app('Gallery', 'Art', '/gallery');
+		const smart = action('SmartGit');
+		const results = searchMenu('art', [gallery], [smart]);
+		expect(results.map(label)).toEqual(['action:SmartGit', 'app:Gallery']);
 	});
 
 	test('la mejor coincidencia va primero aunque sea una aplicación', () => {
@@ -96,12 +115,13 @@ describe('la búsqueda del menú con varios proveedores', () => {
 		expect(searchMenu('apagar', [], [act])).toHaveLength(1);
 	});
 
-	test('`bestScore`: el nombre vale más que la descripción con el mismo texto', () => {
+	test('`bestScore`: coincidir por el nombre es de un nivel distinto a coincidir sólo por la descripción', () => {
 		const comoNombre = bestScore('gimp', 'gimp');
 		const comoDescripcion = bestScore('gimp', 'otra cosa', 'gimp');
 		expect(comoNombre).not.toBeNull();
 		expect(comoDescripcion).not.toBeNull();
-		expect(comoNombre as number).toBeGreaterThan(comoDescripcion as number);
+		expect(comoNombre?.byPrimary).toBe(true);
+		expect(comoDescripcion?.byPrimary).toBe(false);
 	});
 
 	test('`bestScore`: sin texto secundario no rompe y sin coincidencia da null', () => {

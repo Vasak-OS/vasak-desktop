@@ -64,7 +64,12 @@ export function searchMenu(
 	for (const app of apps) {
 		const match = bestScore(q, app.name ?? '', app.description ?? '');
 		if (match) {
-			scored.push({ result: { kind: 'app', app }, score: match.score, byPrimary: match.byPrimary, order: order++ });
+			scored.push({
+				result: { kind: 'app', app },
+				score: match.score,
+				byPrimary: match.byPrimary,
+				order: order++,
+			});
 		}
 	}
 
