@@ -35,11 +35,6 @@ const LEADING_PENALTY = 5;
 const MAX_LEADING_PENALTY = 15;
 /** Cada letra del texto que no participa de la coincidencia resta un poco. */
 const UNMATCHED_PENALTY = 1;
-/**
- * La descripción coincide, pero vale menos que el nombre: una coincidencia de
- * nombre siempre le gana a una de descripción con el mismo puntaje crudo.
- */
-const DESCRIPTION_OFFSET = -40;
 
 /** Si `char` empieza una palabra, mirando la letra anterior. */
 function startsWord(previous: string | undefined, char: string): boolean {
@@ -60,17 +55,21 @@ function startsWord(previous: string | undefined, char: string): boolean {
  * alineamiento que recorre.
  */
 export function fuzzyScore(query: string, target: string): number | null {
-	const q = query.toLowerCase();
-	const t = target.toLowerCase();
-	if (q.length === 0) return null;
-	if (q.length > target.length) return null;
+	if (query.length === 0) return null;
+	if (query.length > target.length) return null;
 
 	let score = 0;
 	let queryIndex = 0;
 	let previousMatch = -1;
 
-	for (let i = 0; i < target.length && queryIndex < q.length; i++) {
-		if (t[i] !== q[queryIndex]) continue;
+	for (let i = 0; i < target.length && queryIndex < query.length; i++) {
+		// Minúscula por carácter, no sobre la cadena entera: `toLowerCase()` puede
+		// cambiarle el largo a la cadena (p. ej. «İ» → «i̇», de un code unit a dos),
+		// y entonces los índices dejan de alinearse con el original y la coincidencia
+		// se trunca. Por carácter, el índice sigue siendo el del texto original, así
+		// que `startsWord` —que mira el camelCase y necesita las mayúsculas— sigue
+		// bien.
+		if (target[i].toLowerCase() !== query[queryIndex].toLowerCase()) continue;
 
 		if (queryIndex === 0) {
 			// Lo que quedó sin coincidir antes de la primera letra resta, con tope.
@@ -85,28 +84,31 @@ export function fuzzyScore(query: string, target: string): number | null {
 		queryIndex++;
 	}
 
-	if (queryIndex < q.length) return null;
+	if (queryIndex < query.length) return null;
 
 	// Lo que el texto tiene de más, sin coincidir, resta un poco: entre dos que
 	// coinciden igual de bien, gana el nombre más corto y ajustado.
-	score -= (target.length - q.length) * UNMATCHED_PENALTY;
+	score -= (target.length - query.length) * UNMATCHED_PENALTY;
 	return score;
 }
 
-/** Una aplicación con su puntaje, antes de ordenar. */
+/** Una aplicación con su puntaje, si coincidió por nombre, y su orden de entrada. */
 interface Scored<T> {
 	item: T;
 	score: number;
+	byName: boolean;
 	order: number;
 }
 
 /**
  * Las aplicaciones que coinciden con `query`, de la mejor a la peor.
  *
- * Se puntea el nombre y la descripción por separado: gana el nombre, y la
- * descripción sólo cuenta —con descuento— cuando el nombre no coincide o coincide
- * peor. Una consulta vacía no devuelve nada (la búsqueda está inactiva). El orden
- * original rompe los empates, así que el resultado es estable.
+ * El nombre manda sobre la descripción **por niveles**, no por un descuento:
+ * primero van todas las que coinciden por nombre, ordenadas por puntaje, y después
+ * las que sólo coinciden por descripción. Un descuento fijo no alcanzaba —una
+ * descripción muy fuerte podía superar a un nombre flojo—. Una consulta vacía no
+ * devuelve nada; el orden original rompe los empates, así que el resultado es
+ * estable.
  */
 export function rankApps<T extends Rankable>(query: string, items: readonly T[]): T[] {
 	const q = query.trim();
@@ -115,20 +117,18 @@ export function rankApps<T extends Rankable>(query: string, items: readonly T[])
 	const scored: Scored<T>[] = [];
 	items.forEach((item, order) => {
 		const nameScore = fuzzyScore(q, item.name ?? '');
-		const descScore = fuzzyScore(q, item.description ?? '');
-
-		let score: number | null = null;
-		if (nameScore !== null && descScore !== null) {
-			score = Math.max(nameScore, descScore + DESCRIPTION_OFFSET);
-		} else if (nameScore !== null) {
-			score = nameScore;
-		} else if (descScore !== null) {
-			score = descScore + DESCRIPTION_OFFSET;
+		if (nameScore !== null) {
+			scored.push({ item, score: nameScore, byName: true, order });
+			return;
 		}
-
-		if (score !== null) scored.push({ item, score, order });
+		const descScore = fuzzyScore(q, item.description ?? '');
+		if (descScore !== null) scored.push({ item, score: descScore, byName: false, order });
 	});
 
-	scored.sort((a, b) => b.score - a.score || a.order - b.order);
+	// Nivel primero (nombre antes que sólo-descripción), después puntaje, después
+	// el orden de entrada para que sea estable.
+	scored.sort(
+		(a, b) => Number(b.byName) - Number(a.byName) || b.score - a.score || a.order - b.order
+	);
 	return scored.map((s) => s.item);
 }
