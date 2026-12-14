@@ -13,6 +13,12 @@ describe('`fuzzyScore`', () => {
 		expect(prefijo as number).toBeGreaterThan(dispersa as number);
 	});
 
+	test('el nombre exacto con «İ» coincide aunque su minúscula cambie el largo', () => {
+		expect(fuzzyScore('İstanbul', 'İstanbul')).not.toBeNull();
+		expect(fuzzyScore('stanbul', 'İstanbul')).not.toBeNull();
+		expect(fuzzyScore('İSTANBUL', 'İstanbul')).not.toBeNull();
+	});
+
 	test('devuelve null si las letras no aparecen en orden', () => {
 		expect(fuzzyScore('xof', 'Firefox')).toBeNull();
 		expect(fuzzyScore('zzz', 'Firefox')).toBeNull();
@@ -104,6 +110,11 @@ describe('`rankApps`', () => {
 		const items = [app('Firefox')];
 		expect(names(rankApps('FIREFOX', items))).toEqual(['Firefox']);
 		expect(names(rankApps('fIr', items))).toEqual(['Firefox']);
+	});
+
+	test('un nombre que coincide va antes que una descripción muy fuerte', () => {
+		const items = [app('Gallery', 'Art'), app('SmartGit', 'Git client')];
+		expect(names(rankApps('art', items))).toEqual(['SmartGit', 'Gallery']);
 	});
 
 	test('conserva el tipo y los campos extra de cada elemento', () => {

@@ -30,10 +30,11 @@ export interface MenuAction {
 /** Un resultado de la búsqueda, discriminado por tipo. */
 export type MenuResult = { kind: 'app'; app: MenuApp } | { kind: 'action'; action: MenuAction };
 
-/** Un resultado con su puntaje y su orden de entrada, antes de ordenar. */
+/** Un resultado con su puntaje, su nivel y su orden de entrada, antes de ordenar. */
 interface ScoredResult {
 	result: MenuResult;
 	score: number;
+	byPrimary: boolean;
 	order: number;
 }
 
@@ -42,9 +43,12 @@ interface ScoredResult {
  * mezclando aplicaciones y acciones.
  *
  * Las aplicaciones puntean por nombre y descripción; las acciones, sólo por su
- * título. Una consulta vacía no devuelve nada (la búsqueda está inactiva). En un
- * empate de puntaje gana el orden de entrada —primero las aplicaciones, después
- * las acciones—, así que el resultado es estable.
+ * título. El nombre/título manda **por niveles** (como en `rankApps`): una
+ * aplicación que sólo coincide por su descripción queda debajo de las que
+ * coinciden por nombre o título, por más que su descripción puntúe alto. Una
+ * consulta vacía no devuelve nada. En un empate de nivel y puntaje gana el orden
+ * de entrada —primero las aplicaciones, después las acciones—, así que el
+ * resultado es estable.
  */
 export function searchMenu(
 	query: string,
@@ -58,15 +62,26 @@ export function searchMenu(
 	let order = 0;
 
 	for (const app of apps) {
-		const score = bestScore(q, app.name ?? '', app.description ?? '');
-		if (score !== null) scored.push({ result: { kind: 'app', app }, score, order: order++ });
+		const match = bestScore(q, app.name ?? '', app.description ?? '');
+		if (match) {
+			scored.push({ result: { kind: 'app', app }, score: match.score, byPrimary: match.byPrimary, order: order++ });
+		}
 	}
 
 	for (const action of actions) {
-		const score = bestScore(q, action.title ?? '');
-		if (score !== null) scored.push({ result: { kind: 'action', action }, score, order: order++ });
+		const match = bestScore(q, action.title ?? '');
+		if (match) {
+			scored.push({
+				result: { kind: 'action', action },
+				score: match.score,
+				byPrimary: match.byPrimary,
+				order: order++,
+			});
+		}
 	}
 
-	scored.sort((a, b) => b.score - a.score || a.order - b.order);
+	scored.sort(
+		(a, b) => Number(b.byPrimary) - Number(a.byPrimary) || b.score - a.score || a.order - b.order
+	);
 	return scored.map((s) => s.result);
 }
