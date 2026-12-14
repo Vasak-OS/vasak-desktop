@@ -58,7 +58,7 @@ import { logError } from '@/utils/logger';
 const { t } = useI18n();
 const { menu } = useMenuConfig();
 const controller: MenuController = useMenuController();
-const { filter, selectedIndex, isMenuEmpty, appsFiltred, sessionActions } = controller;
+const { filter, selectedIndex, isMenuEmpty, resultsFiltred, sessionActions } = controller;
 
 /**
  * Qué componente dibuja la vista ociosa de cada variante. Un valor desconocido
@@ -156,7 +156,7 @@ watch(
 const onKeydown = (event: KeyboardEvent) => {
 	if (!filter.value) return;
 
-	const list = appsFiltred.value;
+	const list = resultsFiltred.value;
 	const action = resolveMenuKey(event, list.length, selectedIndex.value);
 	if (action.kind === 'none') return;
 
@@ -166,13 +166,20 @@ const onKeydown = (event: KeyboardEvent) => {
 		return;
 	}
 
-	const app = list[action.index];
-	if (app?.path) {
-		openApp({ path: app.path }).catch((error) =>
-			logError('No se pudo abrir la aplicación:', error)
-		);
-		void dismissMenu();
+	// Lanzar según el tipo de resultado: abrir la aplicación o correr la acción.
+	const result = list[action.index];
+	if (!result) return;
+	if (result.kind === 'app') {
+		if (result.app.path) {
+			openApp({ path: result.app.path }).catch((error) =>
+				logError('No se pudo abrir la aplicación:', error)
+			);
+			void dismissMenu();
+		}
+		return;
 	}
+	result.action.run();
+	void dismissMenu();
 };
 </script>
 
@@ -209,7 +216,7 @@ const onKeydown = (event: KeyboardEvent) => {
           <EmptyState :title="t('views.menu.noApps')" icon="application-x-executable" />
         </div>
         <div v-else-if="filter !== ''" key="filter-view" class="flex-1 min-h-0 overflow-y-auto">
-          <FilterArea :apps="appsFiltred" :selected-index="selectedIndex" />
+          <FilterArea :results="resultsFiltred" :selected-index="selectedIndex" />
         </div>
         <component :is="layoutComponent" v-else key="main-view" :controller="controller" :menu="menu" />
       </RevealTransition>

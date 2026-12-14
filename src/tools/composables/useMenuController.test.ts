@@ -49,6 +49,9 @@ afterAll(() => {
 	delete (globalThis as any).__TAURI_INTERNALS__;
 });
 
+/** Las rutas de las aplicaciones de la lista mezclada (las acciones no cuentan). */
+const appPaths = (list: any[]) => list.flatMap((r) => (r.kind === 'app' ? [r.app.path] : []));
+
 describe('el controlador del menú', () => {
 	test('carga el menú y expone categorías y aplicaciones', async () => {
 		menuResponse = MENU;
@@ -87,26 +90,26 @@ describe('el controlador del menú', () => {
 		c.selectedIndex.value = 4;
 		c.filter.value = 'fire';
 		await nextTick();
-		expect(c.appsFiltred.value.map((a: any) => a.path)).toEqual(['/f']);
+		expect(appPaths(c.resultsFiltred.value)).toEqual(['/f']);
 		// Cambiar el filtro vuelve el índice a 0.
 		expect(c.selectedIndex.value).toBe(0);
 
 		// Por descripción.
 		c.filter.value = 'edición';
 		await nextTick();
-		expect(c.appsFiltred.value.map((a: any) => a.path)).toEqual(['/g']);
+		expect(appPaths(c.resultsFiltred.value)).toEqual(['/g']);
 
 		// Sin resultados, el índice se acota.
 		c.selectedIndex.value = 3;
 		c.filter.value = 'zzz';
 		await nextTick();
-		expect(c.appsFiltred.value).toEqual([]);
+		expect(c.resultsFiltred.value).toEqual([]);
 		expect(c.selectedIndex.value).toBe(0);
 
 		// Sin consulta, no filtra nada.
 		c.filter.value = '';
 		await nextTick();
-		expect(c.appsFiltred.value).toEqual([]);
+		expect(c.resultsFiltred.value).toEqual([]);
 	});
 
 	test('un menú vacío queda marcado como vacío', async () => {

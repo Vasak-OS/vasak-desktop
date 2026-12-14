@@ -93,6 +93,31 @@ export function fuzzyScore(query: string, target: string): number | null {
 	return score;
 }
 
+/**
+ * El puntaje de emparejar `query` contra un texto principal y, si lo hay, uno
+ * secundario, o `null` si no coincide con ninguno.
+ *
+ * El principal (el nombre) manda; el secundario (la descripción) cuenta con
+ * descuento, así que una coincidencia de nombre siempre le gana a una de
+ * descripción con el mismo puntaje crudo. Lo usan tanto el ranking de
+ * aplicaciones como la búsqueda que mezcla proveedores (`menu-search.ts`), para
+ * que todo lo que aparece en la lista se ordene con la misma vara.
+ */
+export function bestScore(query: string, primary: string, secondary?: string): number | null {
+	const q = query.trim();
+	if (q.length === 0) return null;
+
+	const primaryScore = fuzzyScore(q, primary ?? '');
+	const secondaryScore = secondary === undefined ? null : fuzzyScore(q, secondary);
+
+	if (primaryScore !== null && secondaryScore !== null) {
+		return Math.max(primaryScore, secondaryScore + DESCRIPTION_OFFSET);
+	}
+	if (primaryScore !== null) return primaryScore;
+	if (secondaryScore !== null) return secondaryScore + DESCRIPTION_OFFSET;
+	return null;
+}
+
 /** Una aplicación con su puntaje, antes de ordenar. */
 interface Scored<T> {
 	item: T;
@@ -114,18 +139,7 @@ export function rankApps<T extends Rankable>(query: string, items: readonly T[])
 
 	const scored: Scored<T>[] = [];
 	items.forEach((item, order) => {
-		const nameScore = fuzzyScore(q, item.name ?? '');
-		const descScore = fuzzyScore(q, item.description ?? '');
-
-		let score: number | null = null;
-		if (nameScore !== null && descScore !== null) {
-			score = Math.max(nameScore, descScore + DESCRIPTION_OFFSET);
-		} else if (nameScore !== null) {
-			score = nameScore;
-		} else if (descScore !== null) {
-			score = descScore + DESCRIPTION_OFFSET;
-		}
-
+		const score = bestScore(q, item.name ?? '', item.description ?? '');
 		if (score !== null) scored.push({ item, score, order });
 	});
 

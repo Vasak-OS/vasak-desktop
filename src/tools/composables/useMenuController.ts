@@ -2,8 +2,8 @@ import { useI18n } from '@vasakgroup/tauri-plugin-i18n';
 import { computed, type Ref, ref, watch } from 'vue';
 import { getMenuItems } from '@/services/app.service';
 import { openSettings, toggleSessionPopup } from '@/services/window.service';
-import { rankApps } from '@/tools/fuzzy-match';
 import type { MenuApp } from '@/tools/menu-favorites';
+import { type MenuAction, searchMenu } from '@/tools/menu-search';
 import { logError } from '@/utils/logger';
 
 /**
@@ -90,12 +90,28 @@ export function useMenuController() {
 
 	const appsOfCategory = computed(() => menuData.value?.[categorySelected.value]?.apps ?? []);
 
-	// Emparejamiento difuso con ranking (vasak-desktop#302): la mejor coincidencia
-	// queda arriba, y «gimp» encuentra «GNU Image Manipulation Program» sin que la
-	// subcadena esté. La lógica vive en `fuzzy-match.ts` para poder probarla sola.
-	const appsFiltred = computed(() => {
+	/**
+	 * Las acciones de sesión como resultados buscables (vasak-desktop#302): las
+	 * mismas que dibuja la grilla, con su manejador, para que escribir «apagar»
+	 * ofrezca la acción. El icono es la identidad: los cinco son distintos.
+	 */
+	const searchActions = computed<MenuAction[]>(() =>
+		sessionActions.value.map((action) => ({
+			id: action.icon,
+			title: action.title,
+			icon: action.icon,
+			run: action.handler,
+		}))
+	);
+
+	// Búsqueda difusa con varios proveedores (vasak-desktop#302): mezcla
+	// aplicaciones y acciones de sesión en una sola lista ordenada por puntaje. La
+	// mejor coincidencia queda arriba, «gimp» encuentra «GNU Image Manipulation
+	// Program», y «apagar» ofrece la acción. La lógica vive en `menu-search.ts`
+	// para poder probarla sola.
+	const resultsFiltred = computed(() => {
 		const allApps = (menuData.value?.all?.apps ?? []) as MenuApp[];
-		return rankApps(filter.value, allApps);
+		return searchMenu(filter.value, allApps, searchActions.value);
 	});
 
 	const categoryEntries = computed(() => {
@@ -113,7 +129,7 @@ export function useMenuController() {
 		selectedIndex.value = 0;
 	});
 
-	watch(appsFiltred, (list) => {
+	watch(resultsFiltred, (list) => {
 		if (selectedIndex.value >= list.length) {
 			selectedIndex.value = Math.max(0, list.length - 1);
 		}
@@ -127,7 +143,7 @@ export function useMenuController() {
 		menuLoadFailed,
 		isMenuEmpty,
 		appsOfCategory,
-		appsFiltred,
+		resultsFiltred,
 		categoryEntries,
 		sessionActions,
 		setMenu,
