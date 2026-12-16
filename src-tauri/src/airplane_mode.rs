@@ -455,7 +455,12 @@ pub async fn follow(
     mirror: &Mirror,
     on_change: impl Fn(AirplaneModeState),
 ) -> io::Result<()> {
-    let fd = AsyncFd::new(file)?;
+    // SEGURIDAD: `file` es dueño de su fd y el `AsyncFd` toma posesión de él, así
+    // que el fd queda abierto y sin cambiar mientras el `AsyncFd` viva
+    // (`File::as_raw_fd` devuelve siempre el mismo), que es justo lo que exige el
+    // contrato de I/O safety de `register`. `AsyncFd::new` quedó depreciado por no
+    // garantizarlo (tokio#8587).
+    let fd = unsafe { AsyncFd::register(file) }?;
     let mut events = Vec::new();
     loop {
         let mut ready = fd.readable().await?;
