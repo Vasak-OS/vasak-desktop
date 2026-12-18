@@ -17,7 +17,15 @@ export const CELL_GAP = 6;
 /** El margen que se deja libre en los bordes, para que nada quede pegado. */
 export const GRID_PADDING = 24;
 
-export type WidgetType = 'clock' | 'music' | 'weather' | 'files' | 'calendar' | 'system' | 'tasks';
+export type WidgetType =
+	| 'clock'
+	| 'music'
+	| 'weather'
+	| 'files'
+	| 'calendar'
+	| 'system'
+	| 'tasks'
+	| 'bookmarks';
 
 export type WidgetPlacement = {
 	/** Identidad de esta instancia: hace falta porque puede haber dos del mismo tipo. */
@@ -129,6 +137,19 @@ export const WIDGETS: Record<WidgetType, WidgetDefinition> = {
 		default: { w: 10, h: 10 },
 		min: { w: 4, h: 4 },
 		max: { w: 24, h: 20 },
+		unique: true,
+	},
+	bookmarks: {
+		type: 'bookmarks',
+		labelKey: 'widgets.bookmarks.name',
+		descriptionKey: 'widgets.bookmarks.description',
+		icon: 'user-bookmarks-symbolic',
+		// Una lista vertical, como las tareas pero más alta: por omisión entran
+		// unos cuantos marcadores con su carpeta, y se puede estirar para ver
+		// todos o achicar a una columna angosta al costado.
+		default: { w: 6, h: 8 },
+		min: { w: 4, h: 4 },
+		max: { w: 12, h: 16 },
 		unique: true,
 	},
 };

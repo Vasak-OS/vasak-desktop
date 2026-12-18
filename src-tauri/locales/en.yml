@@ -649,3 +649,8 @@ widgets:
     name: Desktop files
     description: What you have in your Desktop folder
     empty: Nothing on the desktop
+  bookmarks:
+    name: Bookmarks
+    description: Your browser bookmarks
+    empty: No bookmarks yet
+    unavailable: Bookmarks are not available

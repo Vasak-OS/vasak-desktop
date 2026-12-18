@@ -1,6 +1,6 @@
 [package]
 name = "vasak-desktop"
-version = "1.88.1"
+version = "1.89.0"
 description = "A Vasak Application (template)"
 authors = ["Vasak Group", "Joaquin (Pato) Decima"]
 edition = "2021"
@@ -95,6 +95,12 @@ parking_lot = "0.12"
 url = "2"
 tauri-plugin-vsk-contextual-menu = "2"
 tauri-plugin-vsk-journal = "2"
+# Lee el `places.sqlite` de Firefox para el widget de marcadores
+# (vasak-desktop#267). `bundled` compila SQLite junto al crate: así no depende de
+# la libsqlite del sistema y la base siempre se abre con los mismos flags, en
+# particular SÓLO LECTURA. Sólo se consultan los marcadores (`moz_bookmarks`),
+# nunca el historial.
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 
 [dev-dependencies]

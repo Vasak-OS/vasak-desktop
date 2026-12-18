@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import BookmarksWidget from '@/components/widgets/BookmarksWidget.vue';
 import CalendarWidget from '@/components/widgets/CalendarWidget.vue';
 import DesktopClockWidget from '@/components/widgets/DesktopClockWidget.vue';
 import FilesWidget from '@/components/widgets/FilesWidget.vue';
@@ -38,6 +39,7 @@ const WIDGET_COMPONENTS = {
 	weather: WeatherWidget,
 	files: FilesWidget,
 	calendar: CalendarWidget,
+	bookmarks: BookmarksWidget,
 	system: SystemStatsWidget,
 	tasks: TasksWidget,
 } as const;

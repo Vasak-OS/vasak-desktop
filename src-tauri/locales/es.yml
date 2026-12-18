@@ -649,3 +649,8 @@ widgets:
     name: Archivos del escritorio
     description: Lo que tenés en la carpeta Escritorio
     empty: No hay nada en el escritorio
+  bookmarks:
+    name: Marcadores
+    description: Los marcadores de tu navegador
+    empty: Todavía no hay marcadores
+    unavailable: Los marcadores no están disponibles
