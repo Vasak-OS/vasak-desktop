@@ -256,18 +256,9 @@ fn collect_chromium(node: &serde_json::Value, folder: Option<&str>, out: &mut Ve
 /// La base se abre en SÓLO LECTURA: lee el estado ya confirmado, incluido lo que
 /// Firefox commiteó en el WAL y todavía no volcó al archivo principal, **sin
 /// copiar el archivo** (una copia arrastraría el historial de `moz_places` a un
-/// temporal). Un archivo ausente devuelve una lista vacía; una base ilegible
-/// devuelve error.
-///
-/// **El WAL y los sidecars.** Un lector del WAL registra su marca de lectura en
-/// el índice en memoria compartida (`-shm`): es el mecanismo estándar de SQLite
-/// para lectores concurrentes, el mismo que usan las propias conexiones de
-/// Firefox, y nunca escribe el archivo principal ni el `-wal`. Por eso se abre
-/// primero en sólo-lectura normal, que ve esos cambios commiteados; si falla
-/// —el caso raro de un cierre sucio que dejó un `-wal` huérfano sin `-shm`, que
-/// sólo-lectura no puede inicializar— se cae a `immutable=1`, que lee el archivo
-/// principal ignorando el WAL. Se eligió esto, y no copiar la base a un
-/// temporal, para no exponer nunca el historial fuera del perfil de Firefox.
+/// temporal). Un archivo ausente devuelve una lista vacía; una base que no se
+/// puede leer de forma coherente devuelve error, y `read_all` saltea ese perfil.
+/// Ver [`read_firefox`] para el detalle del WAL y por qué no hay respaldo.
 pub fn parse_firefox_bookmarks(path: &Path) -> Result<Vec<Bookmark>, BookmarkError> {
     if !path.exists() {
         return Ok(Vec::new());
@@ -275,46 +266,30 @@ pub fn parse_firefox_bookmarks(path: &Path) -> Result<Vec<Bookmark>, BookmarkErr
     read_firefox(path).map_err(|error| BookmarkError::FirefoxDb(error.to_string()))
 }
 
-/// Lee los marcadores en sólo-lectura, que ve el WAL commiteado. El respaldo con
-/// `immutable=1` entra SÓLO si la base no se puede ABRIR en sólo-lectura —el caso
-/// de un `-wal` huérfano de un cierre sucio, que sólo-lectura no puede
-/// inicializar—: lee el archivo principal ignorando ese WAL, una lectura
-/// best-effort que puede quedar atrás de lo último que Firefox commiteó antes del
-/// cierre (lo recupera en su próximo arranque), así que se avisa para no darla
-/// por completa. Un error de CONSULTA sobre una conexión ya abierta no cae al
-/// respaldo: se propaga tal cual, porque `immutable` no lo arreglaría.
+/// Lee los marcadores sobre una conexión de sólo lectura.
+///
+/// No hay respaldo a `immutable=1`. Si la base no se puede leer de forma
+/// coherente —el caso de un `-wal` huérfano de un cierre sucio, que sólo-lectura
+/// no puede inicializar (y que, según el SQLite empaquetado, puede fallar recién
+/// en la consulta)—, se devuelve el error y `read_all` saltea ese perfil con un
+/// aviso. Se prefiere no mostrar nada de ese perfil antes que leer el archivo
+/// principal ignorando el WAL y presentar esa lectura, posiblemente atrasada,
+/// como completa (decisión 2: lo que no se puede dar bien se muestra no
+/// disponible, nunca roto). Firefox recupera ese `-wal` en su próximo arranque.
 fn read_firefox(path: &Path) -> rusqlite::Result<Vec<Bookmark>> {
-    match open_firefox_readonly(path) {
-        Ok(conn) => query_firefox_bookmarks(&conn),
-        Err(error) => {
-            log::warn!(
-                "[bookmarks] Firefox {}: sólo-lectura no abrió ({error}); se lee con immutable, puede quedar atrás del -wal",
-                path.display()
-            );
-            let conn = open_firefox_immutable(path)?;
-            query_firefox_bookmarks(&conn)
-        }
-    }
+    let conn = open_firefox_readonly(path)?;
+    query_firefox_bookmarks(&conn)
 }
 
 /// Abre `places.sqlite` en sólo lectura. Con Firefox escribiendo (modo WAL) ve
-/// los marcadores ya commiteados que todavía viven en el `-wal`.
+/// los marcadores ya commiteados que todavía viven en el `-wal`: al leer el WAL
+/// registra su marca de lectura en el índice en memoria compartida (`-shm`) —el
+/// mecanismo estándar de SQLite para lectores concurrentes, el mismo que usan
+/// las propias conexiones de Firefox—, pero nunca escribe el archivo principal
+/// ni el `-wal`, y no copia la base a un temporal (no expone el historial de
+/// `moz_places`).
 fn open_firefox_readonly(path: &Path) -> rusqlite::Result<Connection> {
     Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-}
-
-/// Abre `places.sqlite` en sólo lectura con `immutable=1`: SQLite da por hecho
-/// que el archivo no cambia, así que ignora el WAL y no toca ningún sidecar. Es
-/// el respaldo para cuando la apertura sólo-lectura no puede leer un `-wal`
-/// huérfano. Si no se puede armar la URI del archivo, cae a sólo-lectura simple.
-fn open_firefox_immutable(path: &Path) -> rusqlite::Result<Connection> {
-    match url::Url::from_file_path(path) {
-        Ok(url) => Connection::open_with_flags(
-            format!("{url}?immutable=1"),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-        ),
-        Err(()) => Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY),
-    }
 }
 
 /// Los GUID de las carpetas raíz internas de Firefox. Sus títulos son nombres
