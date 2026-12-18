@@ -251,3 +251,324 @@ impl Drop for TempCopy {
         let _ = std::fs::remove_file(&self.path);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn marcador(title: &str, url: &str, folder: Option<&str>) -> Bookmark {
+        Bookmark {
+            title: title.to_string(),
+            url: url.to_string(),
+            folder: folder.map(str::to_string),
+        }
+    }
+
+    /// Una ruta temporal única que se borra sola al salir de alcance.
+    struct RutaTemporal(PathBuf);
+
+    impl RutaTemporal {
+        fn nueva(nombre: &str) -> Self {
+            Self(std::env::temp_dir().join(format!(
+                "vasak-bookmarks-test-{}-{}",
+                uuid::Uuid::new_v4(),
+                nombre
+            )))
+        }
+    }
+
+    impl Drop for RutaTemporal {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    // --- is_web_url / merge_bookmarks -------------------------------------
+
+    #[test]
+    fn solo_http_y_https_son_urls_web() {
+        assert!(is_web_url("http://example.com"));
+        assert!(is_web_url("https://example.com/ruta"));
+        assert!(is_web_url("  HTTPS://EXAMPLE.com"));
+        assert!(!is_web_url("place:type=6&sort=14"));
+        assert!(!is_web_url("javascript:alert(1)"));
+        assert!(!is_web_url("file:///etc/passwd"));
+        assert!(!is_web_url("ftp://example.com"));
+        assert!(!is_web_url("about:blank"));
+        assert!(!is_web_url(""));
+    }
+
+    #[test]
+    fn al_juntar_se_deduplica_por_url_conservando_el_primero() {
+        let merged = merge_bookmarks(vec![
+            vec![
+                marcador("Primero", "https://a.com", Some("F1")),
+                marcador("B", "https://b.com", None),
+            ],
+            vec![
+                marcador("Repetido", "https://a.com", Some("F2")),
+                marcador("C", "https://c.com", None),
+            ],
+        ]);
+
+        let urls: Vec<&str> = merged.iter().map(|b| b.url.as_str()).collect();
+        assert_eq!(urls, ["https://a.com", "https://b.com", "https://c.com"]);
+        assert_eq!(merged[0].title, "Primero");
+        assert_eq!(merged[0].folder.as_deref(), Some("F1"));
+    }
+
+    #[test]
+    fn juntar_listas_vacias_da_una_lista_vacia() {
+        assert!(merge_bookmarks(vec![]).is_empty());
+        assert!(merge_bookmarks(vec![vec![], vec![]]).is_empty());
+    }
+
+    // --- Chromium -----------------------------------------------------------
+
+    const CHROMIUM_MUESTRA: &str = r#"{
+        "roots": {
+            "bookmark_bar": {
+                "type": "folder",
+                "name": "Bookmarks bar",
+                "children": [
+                    {"type": "url", "name": "Suelto", "url": "https://suelto.com"},
+                    {"type": "folder", "name": "Work", "children": [
+                        {"type": "url", "name": "Trabajo", "url": "https://work.com"},
+                        {"type": "folder", "name": "Rust", "children": [
+                            {"type": "url", "name": "Rust Lang", "url": "https://rust-lang.org"}
+                        ]},
+                        {"type": "url", "name": "Peligroso", "url": "javascript:alert(1)"}
+                    ]},
+                    {"type": "folder", "name": "Vacia", "children": []},
+                    {"type": "url", "name": "Sin url"},
+                    {"type": "url", "name": "Interno", "url": "place:type=6"}
+                ]
+            },
+            "other": {
+                "type": "folder",
+                "name": "Other bookmarks",
+                "children": [
+                    {"type": "url", "url": "https://sin-nombre.com"}
+                ]
+            }
+        }
+    }"#;
+
+    #[test]
+    fn chromium_junta_los_marcadores_de_todas_las_carpetas() {
+        let list = parse_chromium_json(CHROMIUM_MUESTRA).unwrap();
+
+        let titles: Vec<&str> = list.iter().map(|b| b.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Suelto", "Trabajo", "Rust Lang", "https://sin-nombre.com"]
+        );
+    }
+
+    #[test]
+    fn chromium_anota_la_carpeta_inmediata_de_un_marcador_anidado() {
+        let list = parse_chromium_json(CHROMIUM_MUESTRA).unwrap();
+        let carpeta = |url: &str| {
+            list.iter()
+                .find(|b| b.url == url)
+                .and_then(|b| b.folder.clone())
+        };
+
+        // Un url suelto hereda el nombre de su root; los anidados, la carpeta
+        // inmediata y no la raíz ni la abuela.
+        assert_eq!(
+            carpeta("https://suelto.com").as_deref(),
+            Some("Bookmarks bar")
+        );
+        assert_eq!(carpeta("https://work.com").as_deref(), Some("Work"));
+        assert_eq!(carpeta("https://rust-lang.org").as_deref(), Some("Rust"));
+        assert_eq!(
+            carpeta("https://sin-nombre.com").as_deref(),
+            Some("Other bookmarks")
+        );
+    }
+
+    #[test]
+    fn chromium_excluye_los_esquemas_que_no_son_web() {
+        let list = parse_chromium_json(CHROMIUM_MUESTRA).unwrap();
+
+        assert!(list.iter().all(|b| is_web_url(&b.url)));
+        assert!(!list.iter().any(|b| b.url.starts_with("javascript:")));
+        assert!(!list.iter().any(|b| b.url.starts_with("place:")));
+    }
+
+    #[test]
+    fn chromium_sin_nombre_usa_la_url_como_titulo() {
+        let list = parse_chromium_json(CHROMIUM_MUESTRA).unwrap();
+        let sin_nombre = list
+            .iter()
+            .find(|b| b.url == "https://sin-nombre.com")
+            .unwrap();
+
+        assert_eq!(sin_nombre.title, "https://sin-nombre.com");
+    }
+
+    #[test]
+    fn chromium_con_json_sin_roots_da_una_lista_vacia() {
+        assert!(parse_chromium_json("{}").unwrap().is_empty());
+    }
+
+    #[test]
+    fn chromium_con_json_mal_formado_da_error() {
+        let error = parse_chromium_json("{ esto no es json").unwrap_err();
+        assert!(matches!(error, BookmarkError::ChromiumJson(_)));
+    }
+
+    #[test]
+    fn chromium_con_archivo_ausente_da_una_lista_vacia() {
+        let ruta = RutaTemporal::nueva("no-existe.json");
+        assert_eq!(parse_chromium_bookmarks(&ruta.0).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn chromium_lee_el_archivo_del_disco() {
+        let ruta = RutaTemporal::nueva("Bookmarks");
+        std::fs::write(&ruta.0, CHROMIUM_MUESTRA).unwrap();
+
+        assert_eq!(parse_chromium_bookmarks(&ruta.0).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn chromium_con_archivo_mal_formado_da_error() {
+        let ruta = RutaTemporal::nueva("Bookmarks");
+        std::fs::write(&ruta.0, "no es json").unwrap();
+
+        assert!(matches!(
+            parse_chromium_bookmarks(&ruta.0),
+            Err(BookmarkError::ChromiumJson(_))
+        ));
+    }
+
+    // --- Firefox ------------------------------------------------------------
+
+    const URL_HISTORIAL: &str = "https://solo-historial.example/secreto";
+
+    /// Arma un `places.sqlite` de muestra: una carpeta, marcadores (uno suelto
+    /// en la raíz, uno con título vacío, uno `place:`) y una fila de
+    /// `moz_places` que es SÓLO historial.
+    fn base_firefox_de_muestra() -> RutaTemporal {
+        let ruta = RutaTemporal::nueva("places.sqlite");
+        let conn = Connection::open(&ruta.0).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT);
+             CREATE TABLE moz_bookmarks (
+                 id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER,
+                 parent INTEGER, position INTEGER, title TEXT);
+             INSERT INTO moz_places (id, url) VALUES
+                 (1, 'https://uno.example/'),
+                 (2, 'https://dos.example/'),
+                 (3, 'https://solo-historial.example/secreto'),
+                 (4, 'place:type=6&sort=14'),
+                 (5, 'https://sintitulo.example/');
+             INSERT INTO moz_bookmarks (id, type, fk, parent, position, title) VALUES
+                 (10, 2, NULL, 1, 0, 'Lectura'),
+                 (11, 1, 1, 10, 0, 'Uno'),
+                 (12, 1, 2, 1, 0, 'Dos'),
+                 (13, 1, 4, 1, 1, 'Interno'),
+                 (14, 1, 5, 10, 1, '');",
+        )
+        .unwrap();
+        ruta
+    }
+
+    #[test]
+    fn firefox_devuelve_solo_marcadores_y_nunca_el_historial() {
+        let base = base_firefox_de_muestra();
+
+        let list = parse_firefox_bookmarks(&base.0).unwrap();
+
+        // Privacidad (vasak-desktop#267): una fila de moz_places que ningún
+        // marcador referencia es historial y no debe salir.
+        assert!(!list.iter().any(|b| b.url == URL_HISTORIAL));
+        let mut urls: Vec<&str> = list.iter().map(|b| b.url.as_str()).collect();
+        urls.sort();
+        assert_eq!(
+            urls,
+            [
+                "https://dos.example/",
+                "https://sintitulo.example/",
+                "https://uno.example/"
+            ]
+        );
+    }
+
+    #[test]
+    fn firefox_anota_la_carpeta_padre_del_marcador() {
+        let base = base_firefox_de_muestra();
+        let list = parse_firefox_bookmarks(&base.0).unwrap();
+        let carpeta = |url: &str| list.iter().find(|b| b.url == url).map(|b| b.folder.clone());
+
+        assert_eq!(
+            carpeta("https://uno.example/"),
+            Some(Some("Lectura".into()))
+        );
+        // La raíz (id 1) no es una carpeta de type 2 en la muestra: sin carpeta.
+        assert_eq!(carpeta("https://dos.example/"), Some(None));
+    }
+
+    #[test]
+    fn firefox_excluye_los_esquemas_que_no_son_web() {
+        let base = base_firefox_de_muestra();
+        let list = parse_firefox_bookmarks(&base.0).unwrap();
+
+        assert!(!list.iter().any(|b| b.url.starts_with("place:")));
+    }
+
+    #[test]
+    fn firefox_sin_titulo_usa_la_url_como_titulo() {
+        let base = base_firefox_de_muestra();
+        let list = parse_firefox_bookmarks(&base.0).unwrap();
+        let sin_titulo = list
+            .iter()
+            .find(|b| b.url == "https://sintitulo.example/")
+            .unwrap();
+
+        assert_eq!(sin_titulo.title, "https://sintitulo.example/");
+    }
+
+    #[test]
+    fn firefox_no_modifica_la_base_original() {
+        let base = base_firefox_de_muestra();
+        let antes = std::fs::read(&base.0).unwrap();
+
+        parse_firefox_bookmarks(&base.0).unwrap();
+
+        assert_eq!(std::fs::read(&base.0).unwrap(), antes);
+    }
+
+    #[test]
+    fn firefox_con_archivo_ausente_da_una_lista_vacia() {
+        let ruta = RutaTemporal::nueva("no-existe.sqlite");
+        assert_eq!(parse_firefox_bookmarks(&ruta.0).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn firefox_con_base_mal_formada_da_error() {
+        let ruta = RutaTemporal::nueva("places.sqlite");
+        std::fs::write(&ruta.0, vec![0xAB_u8; 4096]).unwrap();
+
+        assert!(matches!(
+            parse_firefox_bookmarks(&ruta.0),
+            Err(BookmarkError::FirefoxDb(_))
+        ));
+    }
+
+    #[test]
+    fn firefox_con_una_base_sin_las_tablas_da_error() {
+        let ruta = RutaTemporal::nueva("places.sqlite");
+        Connection::open(&ruta.0)
+            .unwrap()
+            .execute_batch("CREATE TABLE otra (x INTEGER);")
+            .unwrap();
+
+        assert!(matches!(
+            parse_firefox_bookmarks(&ruta.0),
+            Err(BookmarkError::FirefoxDb(_))
+        ));
+    }
+}
