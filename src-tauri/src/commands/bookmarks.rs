@@ -18,9 +18,11 @@ use crate::logger::log_info;
 /// Todos los marcadores de los navegadores instalados, sin repetir por URL.
 ///
 /// Que un navegador no esté instalado no es un error: su carpeta no existe y se
-/// omite.
+/// omite. Es un comando síncrono a propósito: lee SQLite, archivos y parsea JSON
+/// —todo bloqueante—, y Tauri corre los comandos síncronos en su propio pool, no
+/// en el runtime async, así que no traba un worker.
 #[tauri::command]
-pub async fn list_bookmarks() -> Vec<Bookmark> {
+pub fn list_bookmarks() -> Vec<Bookmark> {
     let bookmarks = read_all(&firefox_databases(), &chromium_files());
     log_info(&format!("[marcadores] {} marcadores", bookmarks.len()));
     bookmarks
@@ -28,12 +30,14 @@ pub async fn list_bookmarks() -> Vec<Bookmark> {
 
 /// Abre un marcador en el navegador por omisión.
 ///
-/// Se revalida el esquema con la misma regla del parseo (`is_web_url`): sólo
-/// http/https. Así, aunque alguien altere un archivo de marcadores, desde el
-/// escritorio no se puede disparar `file:`, `javascript:` ni otro esquema.
+/// Se recorta y se revalida el esquema con la misma regla del parseo
+/// (`is_web_url`): sólo http/https. Así, aunque alguien altere un archivo de
+/// marcadores, desde el escritorio no se puede disparar `file:`, `javascript:`
+/// ni otro esquema, y se abre exactamente lo que se validó.
 #[tauri::command]
-pub async fn open_bookmark(app: AppHandle, url: String) -> Result<(), String> {
-    if !is_web_url(&url) {
+pub fn open_bookmark(app: AppHandle, url: String) -> Result<(), String> {
+    let url = url.trim();
+    if !is_web_url(url) {
         return Err(format!("esquema no permitido: {url}"));
     }
     app.opener()

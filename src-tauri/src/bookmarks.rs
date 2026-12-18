@@ -14,7 +14,6 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
@@ -59,6 +58,10 @@ pub fn is_web_url(url: &str) -> bool {
 
 /// Junta las listas de todos los navegadores y saca los repetidos por URL,
 /// conservando el primero que apareció.
+///
+/// La comparación es por URL exacta: `https://a.com` y `https://a.com/` cuentan
+/// como distintos. Alcanza para la v1 —no vale la pena normalizar— y deja la URL
+/// como clave única de cada fila de la lista.
 pub fn merge_bookmarks(lists: Vec<Vec<Bookmark>>) -> Vec<Bookmark> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -80,13 +83,17 @@ pub fn merge_bookmarks(lists: Vec<Vec<Bookmark>>) -> Vec<Bookmark> {
 pub fn read_all(firefox: &[PathBuf], chromium: &[PathBuf]) -> Vec<Bookmark> {
     let mut lists = Vec::new();
     for path in firefox {
-        if let Ok(found) = parse_firefox_bookmarks(path) {
-            lists.push(found);
+        match parse_firefox_bookmarks(path) {
+            Ok(found) => lists.push(found),
+            // Sólo la ruta y el error (nunca títulos ni URL): un perfil roto se
+            // omite, pero deja rastro para diagnosticarlo.
+            Err(error) => log::warn!("[bookmarks] Firefox {}: {error}", path.display()),
         }
     }
     for path in chromium {
-        if let Ok(found) = parse_chromium_bookmarks(path) {
-            lists.push(found);
+        match parse_chromium_bookmarks(path) {
+            Ok(found) => lists.push(found),
+            Err(error) => log::warn!("[bookmarks] Chromium {}: {error}", path.display()),
         }
     }
     merge_bookmarks(lists)
@@ -159,20 +166,37 @@ pub fn parse_chromium_bookmarks(path: &Path) -> Result<Vec<Bookmark>, BookmarkEr
     parse_chromium_json(&raw)
 }
 
+/// Las raíces del árbol de Chromium, en orden fijo. Se nombran de forma
+/// explícita (en vez de recorrer todo `roots`) para no depender del orden del
+/// mapa y para saltear las claves que no son árboles (`checksum`, `version`…).
+const CHROMIUM_ROOTS: &[&str] = &["bookmark_bar", "other", "synced"];
+
 /// Igual que [`parse_chromium_bookmarks`] pero sobre el texto ya leído, para
 /// probar el parseo sin tocar el disco.
 ///
-/// Recorre los tres árboles de `roots` (`bookmark_bar`, `other`, `synced`),
-/// baja por las carpetas y se queda con los nodos `type == "url"`, anotando la
-/// carpeta inmediata que los contiene.
+/// Recorre las tres raíces (`bookmark_bar`, `other`, `synced`), baja por las
+/// carpetas y se queda con los nodos `type == "url"`, anotando la carpeta
+/// inmediata que los contiene. Los marcadores que cuelgan directo de una raíz
+/// quedan sin carpeta (sueltos): el nombre de la raíz lo pone Chromium en
+/// inglés y no es una carpeta que la persona haya creado, así que no se usa.
 pub fn parse_chromium_json(raw: &str) -> Result<Vec<Bookmark>, BookmarkError> {
     let root: serde_json::Value = serde_json::from_str(raw)
         .map_err(|error| BookmarkError::ChromiumJson(error.to_string()))?;
 
     let mut out = Vec::new();
-    if let Some(roots) = root.get("roots").and_then(|roots| roots.as_object()) {
-        for node in roots.values() {
-            collect_chromium(node, None, &mut out);
+    let Some(roots) = root.get("roots").and_then(|roots| roots.as_object()) else {
+        return Ok(out);
+    };
+    for name in CHROMIUM_ROOTS {
+        let Some(children) = roots
+            .get(*name)
+            .and_then(|node| node.get("children"))
+            .and_then(|children| children.as_array())
+        else {
+            continue;
+        };
+        for child in children {
+            collect_chromium(child, None, &mut out);
         }
     }
     Ok(out)
@@ -221,53 +245,63 @@ fn collect_chromium(node: &serde_json::Value, folder: Option<&str>, out: &mut Ve
 
 /// Los marcadores del `places.sqlite` de Firefox.
 ///
-/// La base se abre en SÓLO LECTURA. Si Firefox la tiene bloqueada, se copia a un
-/// temporal y se lee la copia (y se borra al terminar); nunca se escribe el
-/// archivo original. Un archivo ausente devuelve una lista vacía; una base
-/// ilegible devuelve error.
+/// La base se abre en SÓLO LECTURA e `immutable`: lee el estado ya confirmado
+/// del archivo principal aunque Firefox la esté escribiendo (modo WAL), sin
+/// tomar locks, sin tocar los sidecars `-wal`/`-shm` y **sin copiar el archivo**
+/// (una copia arrastraría el historial de `moz_places` a un temporal). Un
+/// archivo ausente devuelve una lista vacía; una base ilegible devuelve error.
 pub fn parse_firefox_bookmarks(path: &Path) -> Result<Vec<Bookmark>, BookmarkError> {
     if !path.exists() {
         return Ok(Vec::new());
     }
+    read_firefox(path).map_err(|error| BookmarkError::FirefoxDb(error.to_string()))
+}
 
-    match read_firefox(path) {
-        Ok(list) => Ok(list),
-        // Firefox corriendo: la base está bloqueada. Se lee una copia.
-        Err(error) if is_locked(&error) => read_firefox_copy(path),
-        Err(error) => Err(BookmarkError::FirefoxDb(error.to_string())),
+/// Abre la base en sólo lectura e inmutable, y lee sus marcadores.
+fn read_firefox(path: &Path) -> rusqlite::Result<Vec<Bookmark>> {
+    let conn = open_firefox_readonly(path)?;
+    query_firefox_bookmarks(&conn)
+}
+
+/// Abre `places.sqlite` en sólo lectura con `immutable=1`.
+///
+/// `immutable` le dice a SQLite que el archivo no va a cambiar mientras lo lee,
+/// así ignora el journal/WAL y no toma locks: es la forma recomendada de leer
+/// una base que otro proceso (Firefox) puede estar escribiendo. Si no se puede
+/// armar la URI del archivo, cae a una apertura sólo-lectura simple.
+fn open_firefox_readonly(path: &Path) -> rusqlite::Result<Connection> {
+    match url::Url::from_file_path(path) {
+        Ok(url) => Connection::open_with_flags(
+            format!("{url}?immutable=1"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+        ),
+        Err(()) => Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY),
     }
 }
 
-/// Lee los marcadores de una copia temporal de la base, para cuando Firefox la
-/// tiene bloqueada. La copia se borra sola al terminar; el original no se toca.
-fn read_firefox_copy(path: &Path) -> Result<Vec<Bookmark>, BookmarkError> {
-    let copy = TempCopy::of(path)?;
-    read_firefox(&copy.path).map_err(|error| BookmarkError::FirefoxDb(error.to_string()))
-}
-
-/// Abre la base en sólo lectura y lee sus marcadores.
-fn read_firefox(path: &Path) -> rusqlite::Result<Vec<Bookmark>> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    // Si está ocupada un instante, esperar antes que fallar de entrada.
-    conn.busy_timeout(Duration::from_millis(500))?;
-    query_firefox_bookmarks(&conn)
-}
+/// Los GUID de las carpetas raíz internas de Firefox. Sus títulos son nombres
+/// internos sin traducir (`toolbar`, `menu`, `unfiled`, `mobile`) o vacíos, así
+/// que no se usan como nombre de carpeta: un marcador que cuelga directo de una
+/// de ellas queda suelto, y sólo las carpetas que creó la persona dan nombre.
+const FIREFOX_ROOT_GUIDS: &str =
+    "'root________','menu________','toolbar_____','unfiled_____','mobile______','tags________'";
 
 /// La consulta de los marcadores sobre una conexión ya abierta.
 ///
 /// **Sólo marcadores, nunca historial:** parte de `moz_bookmarks` con
 /// `type = 1` (los marcadores de verdad) y los une a `moz_places` por `fk`. Una
 /// fila de `moz_places` sin su marcador —el historial— nunca entra al resultado.
-/// La carpeta sale del padre (`type = 2`).
+/// La carpeta sale del padre (`type = 2`), salvo las raíces internas.
 fn query_firefox_bookmarks(conn: &Connection) -> rusqlite::Result<Vec<Bookmark>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT b.title, p.url, f.title
-		 FROM moz_bookmarks b
-		 JOIN moz_places p ON p.id = b.fk
-		 LEFT JOIN moz_bookmarks f ON f.id = b.parent AND f.type = 2
-		 WHERE b.type = 1
-		 ORDER BY b.parent, b.position",
-    )?;
+         FROM moz_bookmarks b
+         JOIN moz_places p ON p.id = b.fk
+         LEFT JOIN moz_bookmarks f
+           ON f.id = b.parent AND f.type = 2 AND f.guid NOT IN ({FIREFOX_ROOT_GUIDS})
+         WHERE b.type = 1
+         ORDER BY b.parent, b.position",
+    ))?;
 
     let rows = stmt.query_map([], |row| {
         let title: Option<String> = row.get(0)?;
@@ -292,37 +326,6 @@ fn query_firefox_bookmarks(conn: &Connection) -> rusqlite::Result<Vec<Bookmark>>
         });
     }
     Ok(out)
-}
-
-/// Si el error de SQLite es porque la base está ocupada o bloqueada (Firefox
-/// corriendo), que es el único caso en que vale la pena leer una copia.
-fn is_locked(error: &rusqlite::Error) -> bool {
-    matches!(
-        error,
-        rusqlite::Error::SqliteFailure(failure, _)
-            if failure.code == rusqlite::ErrorCode::DatabaseBusy
-                || failure.code == rusqlite::ErrorCode::DatabaseLocked
-    )
-}
-
-/// Una copia temporal del `places.sqlite`, que se borra sola al salir de alcance.
-struct TempCopy {
-    path: PathBuf,
-}
-
-impl TempCopy {
-    fn of(path: &Path) -> Result<Self, BookmarkError> {
-        let dest =
-            std::env::temp_dir().join(format!("vasak-places-{}.sqlite", uuid::Uuid::new_v4()));
-        std::fs::copy(path, &dest).map_err(|error| BookmarkError::Io(error.to_string()))?;
-        Ok(Self { path: dest })
-    }
-}
-
-impl Drop for TempCopy {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
 }
 
 #[cfg(test)]
@@ -447,18 +450,13 @@ mod tests {
                 .and_then(|b| b.folder.clone())
         };
 
-        // Un url suelto hereda el nombre de su root; los anidados, la carpeta
-        // inmediata y no la raíz ni la abuela.
-        assert_eq!(
-            carpeta("https://suelto.com").as_deref(),
-            Some("Bookmarks bar")
-        );
+        // Lo que cuelga directo de una raíz sale suelto (el nombre de la raíz lo
+        // pone Chromium en inglés); los anidados llevan la carpeta inmediata, no
+        // la raíz ni la abuela.
+        assert_eq!(carpeta("https://suelto.com"), None);
         assert_eq!(carpeta("https://work.com").as_deref(), Some("Work"));
         assert_eq!(carpeta("https://rust-lang.org").as_deref(), Some("Rust"));
-        assert_eq!(
-            carpeta("https://sin-nombre.com").as_deref(),
-            Some("Other bookmarks")
-        );
+        assert_eq!(carpeta("https://sin-nombre.com"), None);
     }
 
     #[test]
@@ -479,6 +477,29 @@ mod tests {
             .unwrap();
 
         assert_eq!(sin_nombre.title, "https://sin-nombre.com");
+    }
+
+    #[test]
+    fn chromium_recorre_las_raices_en_orden_fijo_e_ignora_las_demas() {
+        let raw = r#"{"roots":{
+            "checksum": "abc",
+            "otra": {"type":"folder","name":"X","children":[
+                {"type":"url","name":"Ignorado","url":"https://ignorado.example/"}]},
+            "synced": {"type":"folder","name":"S","children":[
+                {"type":"url","name":"Tercero","url":"https://3.example/"}]},
+            "other": {"type":"folder","name":"O","children":[
+                {"type":"url","name":"Segundo","url":"https://2.example/"}]},
+            "bookmark_bar": {"type":"folder","name":"B","children":[
+                {"type":"url","name":"Primero","url":"https://1.example/"}]}
+        }}"#;
+
+        let titles: Vec<String> = parse_chromium_json(raw)
+            .unwrap()
+            .into_iter()
+            .map(|b| b.title)
+            .collect();
+
+        assert_eq!(titles, ["Primero", "Segundo", "Tercero"]);
     }
 
     #[test]
@@ -521,9 +542,10 @@ mod tests {
 
     const URL_HISTORIAL: &str = "https://solo-historial.example/secreto";
 
-    /// Arma un `places.sqlite` de muestra: una carpeta, marcadores (uno suelto
-    /// en la raíz, uno con título vacío, uno `place:`) y una fila de
-    /// `moz_places` que es SÓLO historial.
+    /// Arma un `places.sqlite` de muestra como el de Firefox: la raíz interna
+    /// `toolbar_____`, un marcador colgado directo de ella, una subcarpeta de la
+    /// persona («Lectura») con marcadores adentro, uno `place:`, uno sin título
+    /// y una fila de `moz_places` que es SÓLO historial.
     fn base_firefox_de_muestra() -> RutaTemporal {
         let ruta = RutaTemporal::nueva("places.sqlite");
         let conn = Connection::open(&ruta.0).unwrap();
@@ -531,19 +553,21 @@ mod tests {
             "CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT);
              CREATE TABLE moz_bookmarks (
                  id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER,
-                 parent INTEGER, position INTEGER, title TEXT);
+                 parent INTEGER, position INTEGER, title TEXT, guid TEXT);
              INSERT INTO moz_places (id, url) VALUES
                  (1, 'https://uno.example/'),
                  (2, 'https://dos.example/'),
                  (3, 'https://solo-historial.example/secreto'),
                  (4, 'place:type=6&sort=14'),
                  (5, 'https://sintitulo.example/');
-             INSERT INTO moz_bookmarks (id, type, fk, parent, position, title) VALUES
-                 (10, 2, NULL, 1, 0, 'Lectura'),
-                 (11, 1, 1, 10, 0, 'Uno'),
-                 (12, 1, 2, 1, 0, 'Dos'),
-                 (13, 1, 4, 1, 1, 'Interno'),
-                 (14, 1, 5, 10, 1, '');",
+             INSERT INTO moz_bookmarks (id, type, fk, parent, position, title, guid) VALUES
+                 (1, 2, NULL, 0, 0, '', 'root________'),
+                 (2, 2, NULL, 1, 0, 'toolbar', 'toolbar_____'),
+                 (10, 2, NULL, 2, 0, 'Lectura', 'aBcDeFgHiJkL'),
+                 (11, 1, 1, 10, 0, 'Uno', 'bm0000000001'),
+                 (12, 1, 2, 2, 0, 'Dos', 'bm0000000002'),
+                 (13, 1, 4, 2, 1, 'Interno', 'bm0000000003'),
+                 (14, 1, 5, 10, 1, '', 'bm0000000004');",
         )
         .unwrap();
         ruta
@@ -571,17 +595,30 @@ mod tests {
     }
 
     #[test]
-    fn firefox_anota_la_carpeta_padre_del_marcador() {
+    fn firefox_un_marcador_en_una_subcarpeta_de_usuario_lleva_su_nombre() {
         let base = base_firefox_de_muestra();
         let list = parse_firefox_bookmarks(&base.0).unwrap();
-        let carpeta = |url: &str| list.iter().find(|b| b.url == url).map(|b| b.folder.clone());
+        let uno = list
+            .iter()
+            .find(|b| b.url == "https://uno.example/")
+            .unwrap();
 
-        assert_eq!(
-            carpeta("https://uno.example/"),
-            Some(Some("Lectura".into()))
-        );
-        // La raíz (id 1) no es una carpeta de type 2 en la muestra: sin carpeta.
-        assert_eq!(carpeta("https://dos.example/"), Some(None));
+        // Una subcarpeta del toolbar creada por la persona: guid propio.
+        assert_eq!(uno.folder.as_deref(), Some("Lectura"));
+    }
+
+    #[test]
+    fn firefox_un_marcador_que_cuelga_de_una_raiz_interna_sale_sin_carpeta() {
+        let base = base_firefox_de_muestra();
+        let list = parse_firefox_bookmarks(&base.0).unwrap();
+        let dos = list
+            .iter()
+            .find(|b| b.url == "https://dos.example/")
+            .unwrap();
+
+        // Cuelga directo de `toolbar_____`: su título interno («toolbar») no es
+        // una carpeta de la persona.
+        assert_eq!(dos.folder, None);
     }
 
     #[test]
@@ -609,8 +646,9 @@ mod tests {
         let base = base_firefox_de_muestra();
         let antes = std::fs::read(&base.0).unwrap();
 
-        parse_firefox_bookmarks(&base.0).unwrap();
+        let list = parse_firefox_bookmarks(&base.0).unwrap();
 
+        assert!(!list.is_empty());
         assert_eq!(std::fs::read(&base.0).unwrap(), antes);
     }
 
@@ -681,11 +719,11 @@ mod tests {
             "CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT);
              CREATE TABLE moz_bookmarks (
                  id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER,
-                 parent INTEGER, position INTEGER, title TEXT);
+                 parent INTEGER, position INTEGER, title TEXT, guid TEXT);
              INSERT INTO moz_places (id, url) VALUES (1, '{url_marcador}'), (2, '{URL_HISTORIAL}');
-             INSERT INTO moz_bookmarks (id, type, fk, parent, position, title) VALUES
-                 (10, 2, NULL, 1, 0, 'Lectura'),
-                 (11, 1, 1, 10, 0, 'Marcador');"
+             INSERT INTO moz_bookmarks (id, type, fk, parent, position, title, guid) VALUES
+                 (10, 2, NULL, 1, 0, 'Lectura', 'aBcDeFgHiJkL'),
+                 (11, 1, 1, 10, 0, 'Marcador', 'bm0000000001');"
         ))
         .unwrap();
     }
@@ -702,7 +740,7 @@ mod tests {
         sembrar_firefox(&firefox, "https://repetida.example/");
         let chromium = dir.archivo(
             "Bookmarks",
-            br#"{"roots":{"bar":{"type":"folder","name":"Barra","children":[
+            br#"{"roots":{"bookmark_bar":{"type":"folder","name":"Barra","children":[
                 {"type":"url","name":"Desde Chromium","url":"https://repetida.example/"},
                 {"type":"url","name":"Solo Chromium","url":"https://chromium.example/"}]}}}"#,
         );
@@ -735,7 +773,7 @@ mod tests {
         let dir = DirTemporal::nueva();
         let bueno = dir.archivo(
             "Bien",
-            br#"{"roots":{"b":{"type":"folder","name":"B","children":[
+            br#"{"roots":{"bookmark_bar":{"type":"folder","name":"B","children":[
                 {"type":"url","name":"Bueno","url":"https://bueno.example/"}]}}}"#,
         );
         let json_roto = dir.archivo("Roto", b"{ no es json");
@@ -796,57 +834,33 @@ mod tests {
     }
 
     #[test]
-    fn leer_la_copia_devuelve_los_marcadores_y_no_toca_el_original() {
-        let dir = DirTemporal::nueva();
-        let base = dir.0.join("places.sqlite");
-        sembrar_firefox(&base, "https://uno.example/");
-        let antes = std::fs::read(&base).unwrap();
-
-        let list = read_firefox_copy(&base).unwrap();
-
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].url, "https://uno.example/");
-        assert_eq!(list[0].folder.as_deref(), Some("Lectura"));
-        assert!(base.is_file());
-        assert_eq!(std::fs::read(&base).unwrap(), antes);
-    }
-
-    #[test]
-    fn leer_la_copia_de_un_archivo_ausente_da_error() {
-        let dir = DirTemporal::nueva();
-        assert!(matches!(
-            read_firefox_copy(&dir.0.join("no-existe.sqlite")),
-            Err(BookmarkError::Io(_))
-        ));
-    }
-
-    #[test]
-    fn con_la_base_bloqueada_por_firefox_se_lee_una_copia() {
+    fn firefox_lee_una_base_en_modo_wal_con_firefox_escribiendo() {
         let dir = DirTemporal::nueva();
         let base = dir.0.join("places.sqlite");
         sembrar_firefox(&base, "https://uno.example/");
 
-        // Firefox corriendo: otra conexión tiene la base tomada en exclusiva.
+        // Firefox abierto: la base está en WAL y otra conexión la tiene en una
+        // transacción de escritura.
         let escritor = Connection::open(&base).unwrap();
-        escritor.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        escritor
+            .query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))
+            .unwrap();
+        escritor.execute_batch("BEGIN IMMEDIATE").unwrap();
 
-        // Se confirma que la lectura directa sí choca con el bloqueo...
-        let directa = read_firefox(&base).unwrap_err();
-        assert!(
-            is_locked(&directa),
-            "se esperaba base bloqueada, salió: {directa}"
-        );
-
-        // ...y que aun así se devuelven los marcadores, desde la copia.
         let list = parse_firefox_bookmarks(&base).unwrap();
+
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].url, "https://uno.example/");
-
         escritor.execute_batch("ROLLBACK").unwrap();
     }
 
     #[test]
-    fn un_error_que_no_es_de_bloqueo_no_cuenta_como_base_bloqueada() {
-        assert!(!is_locked(&rusqlite::Error::QueryReturnedNoRows));
+    fn firefox_con_una_ruta_con_espacios_y_simbolos_se_abre() {
+        let dir = DirTemporal::nueva();
+        let ruta = dir.0.join("perfil con espacio #1/places.sqlite");
+        std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+        sembrar_firefox(&ruta, "https://uno.example/");
+
+        assert_eq!(parse_firefox_bookmarks(&ruta).unwrap().len(), 1);
     }
 }

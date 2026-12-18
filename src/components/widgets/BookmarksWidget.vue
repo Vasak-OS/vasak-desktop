@@ -71,7 +71,13 @@ const groups = computed(() => groupByFolder(bookmarks.value));
 			{{ t('widgets.bookmarks.unavailable') }}
 		</p>
 		<p
-			v-else-if="!loading && bookmarks.length === 0"
+			v-else-if="loading"
+			class="m-0 truncate text-[clamp(0.65rem,5cqmin,0.9rem)] text-tx-muted"
+		>
+			{{ t('widgets.bookmarks.loading') }}
+		</p>
+		<p
+			v-else-if="bookmarks.length === 0"
 			class="m-0 truncate text-[clamp(0.65rem,5cqmin,0.9rem)] text-tx-muted"
 		>
 			{{ t('widgets.bookmarks.empty') }}
@@ -89,7 +95,7 @@ const groups = computed(() => groupByFolder(bookmarks.value));
 					<li v-for="bookmark in group.bookmarks" :key="bookmark.url">
 						<button
 							type="button"
-							class="flex w-full min-w-0 items-center gap-[2cqmin] rounded-corner-m p-[1.5cqmin] text-left transition-colors hover:bg-ui-hover"
+							class="flex w-full min-w-0 items-center gap-[2cqmin] rounded-corner-m p-[1.5cqmin] text-left transition-colors hover:bg-ui-hover active:bg-ui-pressed focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-focus"
 							:title="bookmark.title"
 							@click="open(bookmark)"
 						>

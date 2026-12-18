@@ -652,5 +652,6 @@ widgets:
   bookmarks:
     name: Marcadores
     description: Los marcadores de tu navegador
+    loading: Cargando…
     empty: Todavía no hay marcadores
     unavailable: Los marcadores no están disponibles
