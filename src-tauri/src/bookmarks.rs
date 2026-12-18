@@ -253,11 +253,21 @@ fn collect_chromium(node: &serde_json::Value, folder: Option<&str>, out: &mut Ve
 
 /// Los marcadores del `places.sqlite` de Firefox.
 ///
-/// La base se abre en SÓLO LECTURA e `immutable`: lee el estado ya confirmado
-/// del archivo principal aunque Firefox la esté escribiendo (modo WAL), sin
-/// tomar locks, sin tocar los sidecars `-wal`/`-shm` y **sin copiar el archivo**
-/// (una copia arrastraría el historial de `moz_places` a un temporal). Un
-/// archivo ausente devuelve una lista vacía; una base ilegible devuelve error.
+/// La base se abre en SÓLO LECTURA: lee el estado ya confirmado, incluido lo que
+/// Firefox commiteó en el WAL y todavía no volcó al archivo principal, **sin
+/// copiar el archivo** (una copia arrastraría el historial de `moz_places` a un
+/// temporal). Un archivo ausente devuelve una lista vacía; una base ilegible
+/// devuelve error.
+///
+/// **El WAL y los sidecars.** Un lector del WAL registra su marca de lectura en
+/// el índice en memoria compartida (`-shm`): es el mecanismo estándar de SQLite
+/// para lectores concurrentes, el mismo que usan las propias conexiones de
+/// Firefox, y nunca escribe el archivo principal ni el `-wal`. Por eso se abre
+/// primero en sólo-lectura normal, que ve esos cambios commiteados; si falla
+/// —el caso raro de un cierre sucio que dejó un `-wal` huérfano sin `-shm`, que
+/// sólo-lectura no puede inicializar— se cae a `immutable=1`, que lee el archivo
+/// principal ignorando el WAL. Se eligió esto, y no copiar la base a un
+/// temporal, para no exponer nunca el historial fuera del perfil de Firefox.
 pub fn parse_firefox_bookmarks(path: &Path) -> Result<Vec<Bookmark>, BookmarkError> {
     if !path.exists() {
         return Ok(Vec::new());
@@ -265,19 +275,35 @@ pub fn parse_firefox_bookmarks(path: &Path) -> Result<Vec<Bookmark>, BookmarkErr
     read_firefox(path).map_err(|error| BookmarkError::FirefoxDb(error.to_string()))
 }
 
-/// Abre la base en sólo lectura e inmutable, y lee sus marcadores.
+/// Lee los marcadores en sólo-lectura (ve el WAL commiteado) y, si esa apertura
+/// no puede leer la base, reintenta con `immutable=1`.
 fn read_firefox(path: &Path) -> rusqlite::Result<Vec<Bookmark>> {
-    let conn = open_firefox_readonly(path)?;
+    match read_firefox_with(path, open_firefox_readonly) {
+        Ok(bookmarks) => Ok(bookmarks),
+        Err(_) => read_firefox_with(path, open_firefox_immutable),
+    }
+}
+
+/// Abre la base con `open` y lee sus marcadores sobre esa conexión.
+fn read_firefox_with(
+    path: &Path,
+    open: fn(&Path) -> rusqlite::Result<Connection>,
+) -> rusqlite::Result<Vec<Bookmark>> {
+    let conn = open(path)?;
     query_firefox_bookmarks(&conn)
 }
 
-/// Abre `places.sqlite` en sólo lectura con `immutable=1`.
-///
-/// `immutable` le dice a SQLite que el archivo no va a cambiar mientras lo lee,
-/// así ignora el journal/WAL y no toma locks: es la forma recomendada de leer
-/// una base que otro proceso (Firefox) puede estar escribiendo. Si no se puede
-/// armar la URI del archivo, cae a una apertura sólo-lectura simple.
+/// Abre `places.sqlite` en sólo lectura. Con Firefox escribiendo (modo WAL) ve
+/// los marcadores ya commiteados que todavía viven en el `-wal`.
 fn open_firefox_readonly(path: &Path) -> rusqlite::Result<Connection> {
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+}
+
+/// Abre `places.sqlite` en sólo lectura con `immutable=1`: SQLite da por hecho
+/// que el archivo no cambia, así que ignora el WAL y no toca ningún sidecar. Es
+/// el respaldo para cuando la apertura sólo-lectura no puede leer un `-wal`
+/// huérfano. Si no se puede armar la URI del archivo, cae a sólo-lectura simple.
+fn open_firefox_immutable(path: &Path) -> rusqlite::Result<Connection> {
     match url::Url::from_file_path(path) {
         Ok(url) => Connection::open_with_flags(
             format!("{url}?immutable=1"),
@@ -904,6 +930,42 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].url, "https://uno.example/");
         escritor.execute_batch("ROLLBACK").unwrap();
+    }
+
+    #[test]
+    fn firefox_ve_un_marcador_commiteado_que_sigue_solo_en_el_wal() {
+        let dir = DirTemporal::nueva();
+        let base = dir.0.join("places.sqlite");
+        sembrar_firefox(&base, "https://viejo.example/");
+
+        // Firefox abierto: lo último que guardó está commiteado pero sigue en el
+        // `-wal`, sin checkpoint al archivo principal.
+        let escritor = Connection::open(&base).unwrap();
+        escritor
+            .query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))
+            .unwrap();
+        escritor
+            .execute_batch("PRAGMA wal_autocheckpoint = 0")
+            .unwrap();
+        escritor
+            .execute_batch(
+                "INSERT INTO moz_places (id, url) VALUES (99, 'https://nuevo-wal.example/');
+                 INSERT INTO moz_bookmarks (id, type, fk, parent, position, title, guid)
+                     VALUES (99, 1, 99, 10, 5, 'NuevoWAL', 'bm0000000099');",
+            )
+            .unwrap();
+
+        // El escritor sigue vivo durante la lectura.
+        let list = parse_firefox_bookmarks(&base).unwrap();
+
+        let nuevo = list
+            .iter()
+            .find(|b| b.url == "https://nuevo-wal.example/")
+            .expect("el marcador commiteado en el WAL no se ve");
+        assert_eq!(nuevo.title, "NuevoWAL");
+        assert_eq!(nuevo.folder.as_deref(), Some("Lectura"));
+        assert!(list.iter().any(|b| b.url == "https://viejo.example/"));
+        drop(escritor);
     }
 
     #[test]
