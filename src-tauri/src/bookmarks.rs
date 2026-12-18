@@ -72,6 +72,75 @@ pub fn merge_bookmarks(lists: Vec<Vec<Bookmark>>) -> Vec<Bookmark> {
     out
 }
 
+/// Lee cada archivo de los perfiles dados, junta todo y deduplica por URL.
+///
+/// Un archivo que no se puede leer (un perfil roto) se omite: no deja al widget
+/// sin el resto de los marcadores. El descubrimiento de las rutas vive en el
+/// comando; acá se las recibe ya resueltas para que esto se pruebe sin disco.
+pub fn read_all(firefox: &[PathBuf], chromium: &[PathBuf]) -> Vec<Bookmark> {
+    let mut lists = Vec::new();
+    for path in firefox {
+        if let Ok(found) = parse_firefox_bookmarks(path) {
+            lists.push(found);
+        }
+    }
+    for path in chromium {
+        if let Ok(found) = parse_chromium_bookmarks(path) {
+            lists.push(found);
+        }
+    }
+    merge_bookmarks(lists)
+}
+
+// ---------------------------------------------------------------------------
+// Descubrimiento de los perfiles instalados.
+// ---------------------------------------------------------------------------
+
+/// Los navegadores basados en Chromium cuyo perfil vive en `<config>/<dir>/`.
+/// Todos comparten el formato del archivo `Bookmarks`.
+pub const CHROMIUM_DIRS: &[&str] = &[
+    "chromium",
+    "google-chrome",
+    "google-chrome-beta",
+    "google-chrome-unstable",
+    "BraveSoftware/Brave-Browser",
+    "microsoft-edge",
+    "vivaldi",
+    "opera",
+];
+
+/// Los `places.sqlite` de cada perfil dentro de una carpeta `.mozilla/firefox`.
+/// Una carpeta que no existe (Firefox no instalado) devuelve una lista vacía.
+pub fn firefox_databases_in(firefox_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(firefox_dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path().join("places.sqlite"))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+/// Los archivos `Bookmarks` de cada perfil de cada navegador Chromium que viva
+/// bajo `config_dir` (p. ej. `~/.config`). Cada perfil («Default», «Profile 1»…)
+/// es una carpeta con su `Bookmarks`.
+pub fn chromium_files_in(config_dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for browser in CHROMIUM_DIRS {
+        let Ok(entries) = std::fs::read_dir(config_dir.join(browser)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let file = entry.path().join("Bookmarks");
+            if file.is_file() {
+                out.push(file);
+            }
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Chromium: el archivo `Bookmarks`, un JSON.
 // ---------------------------------------------------------------------------
@@ -164,12 +233,16 @@ pub fn parse_firefox_bookmarks(path: &Path) -> Result<Vec<Bookmark>, BookmarkErr
     match read_firefox(path) {
         Ok(list) => Ok(list),
         // Firefox corriendo: la base está bloqueada. Se lee una copia.
-        Err(error) if is_locked(&error) => {
-            let copy = TempCopy::of(path)?;
-            read_firefox(&copy.path).map_err(|error| BookmarkError::FirefoxDb(error.to_string()))
-        }
+        Err(error) if is_locked(&error) => read_firefox_copy(path),
         Err(error) => Err(BookmarkError::FirefoxDb(error.to_string())),
     }
+}
+
+/// Lee los marcadores de una copia temporal de la base, para cuando Firefox la
+/// tiene bloqueada. La copia se borra sola al terminar; el original no se toca.
+fn read_firefox_copy(path: &Path) -> Result<Vec<Bookmark>, BookmarkError> {
+    let copy = TempCopy::of(path)?;
+    read_firefox(&copy.path).map_err(|error| BookmarkError::FirefoxDb(error.to_string()))
 }
 
 /// Abre la base en sólo lectura y lee sus marcadores.
@@ -570,5 +643,210 @@ mod tests {
             parse_firefox_bookmarks(&ruta.0),
             Err(BookmarkError::FirefoxDb(_))
         ));
+    }
+
+    // --- Descubrimiento, junte y copia ---------------------------------------
+
+    /// Una carpeta temporal única que se borra entera al salir de alcance.
+    struct DirTemporal(PathBuf);
+
+    impl DirTemporal {
+        fn nueva() -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("vasak-bookmarks-dir-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        /// Crea un archivo (y sus carpetas) con el contenido dado.
+        fn archivo(&self, relativa: &str, contenido: &[u8]) -> PathBuf {
+            let ruta = self.0.join(relativa);
+            std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+            std::fs::write(&ruta, contenido).unwrap();
+            ruta
+        }
+    }
+
+    impl Drop for DirTemporal {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Siembra un `places.sqlite` mínimo en `ruta`: un marcador en la carpeta
+    /// «Lectura» y una url que sólo es historial.
+    fn sembrar_firefox(ruta: &Path, url_marcador: &str) {
+        let conn = Connection::open(ruta).unwrap();
+        conn.execute_batch(&format!(
+            "CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT);
+             CREATE TABLE moz_bookmarks (
+                 id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER,
+                 parent INTEGER, position INTEGER, title TEXT);
+             INSERT INTO moz_places (id, url) VALUES (1, '{url_marcador}'), (2, '{URL_HISTORIAL}');
+             INSERT INTO moz_bookmarks (id, type, fk, parent, position, title) VALUES
+                 (10, 2, NULL, 1, 0, 'Lectura'),
+                 (11, 1, 1, 10, 0, 'Marcador');"
+        ))
+        .unwrap();
+    }
+
+    fn ordenadas(mut rutas: Vec<PathBuf>) -> Vec<PathBuf> {
+        rutas.sort();
+        rutas
+    }
+
+    #[test]
+    fn read_all_junta_chromium_y_firefox_y_deduplica_conservando_el_primero() {
+        let dir = DirTemporal::nueva();
+        let firefox = dir.0.join("places.sqlite");
+        sembrar_firefox(&firefox, "https://repetida.example/");
+        let chromium = dir.archivo(
+            "Bookmarks",
+            br#"{"roots":{"bar":{"type":"folder","name":"Barra","children":[
+                {"type":"url","name":"Desde Chromium","url":"https://repetida.example/"},
+                {"type":"url","name":"Solo Chromium","url":"https://chromium.example/"}]}}}"#,
+        );
+
+        let list = read_all(&[firefox], &[chromium]);
+
+        let urls: Vec<&str> = list.iter().map(|b| b.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            ["https://repetida.example/", "https://chromium.example/"]
+        );
+        // Firefox va primero, así que gana su copia de la url repetida.
+        assert_eq!(list[0].title, "Marcador");
+        assert!(!urls.contains(&URL_HISTORIAL));
+    }
+
+    #[test]
+    fn read_all_saltea_las_rutas_que_no_existen() {
+        let dir = DirTemporal::nueva();
+        let list = read_all(
+            &[dir.0.join("no-existe.sqlite")],
+            &[dir.0.join("no-existe.json")],
+        );
+
+        assert!(list.is_empty());
+    }
+
+    #[test]
+    fn read_all_omite_los_archivos_ilegibles_y_devuelve_el_resto() {
+        let dir = DirTemporal::nueva();
+        let bueno = dir.archivo(
+            "Bien",
+            br#"{"roots":{"b":{"type":"folder","name":"B","children":[
+                {"type":"url","name":"Bueno","url":"https://bueno.example/"}]}}}"#,
+        );
+        let json_roto = dir.archivo("Roto", b"{ no es json");
+        let firefox_roto = dir.archivo("places.sqlite", &[0xAB; 4096]);
+
+        let list = read_all(&[firefox_roto], &[json_roto, bueno]);
+
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].url, "https://bueno.example/");
+    }
+
+    #[test]
+    fn read_all_sin_rutas_da_una_lista_vacia() {
+        assert!(read_all(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn firefox_databases_in_encuentra_los_perfiles_que_tienen_places() {
+        let dir = DirTemporal::nueva();
+        let uno = dir.archivo("abc.default/places.sqlite", b"");
+        let dos = dir.archivo("def.dev-edition/places.sqlite", b"");
+        dir.archivo("sin-places/prefs.js", b"");
+        // Un archivo suelto en la carpeta de perfiles tampoco cuenta.
+        dir.archivo("profiles.ini", b"");
+
+        assert_eq!(
+            ordenadas(firefox_databases_in(&dir.0)),
+            ordenadas(vec![uno, dos])
+        );
+    }
+
+    #[test]
+    fn firefox_databases_in_con_carpeta_inexistente_da_una_lista_vacia() {
+        let dir = DirTemporal::nueva();
+        assert!(firefox_databases_in(&dir.0.join("no-existe")).is_empty());
+    }
+
+    #[test]
+    fn chromium_files_in_encuentra_los_bookmarks_de_cada_perfil() {
+        let dir = DirTemporal::nueva();
+        let chromium = dir.archivo("chromium/Default/Bookmarks", b"{}");
+        let chrome = dir.archivo("google-chrome/Profile 1/Bookmarks", b"{}");
+        let brave = dir.archivo("BraveSoftware/Brave-Browser/Default/Bookmarks", b"{}");
+        // Un navegador sin Bookmarks no aparece; uno que no está instalado se saltea.
+        dir.archivo("vivaldi/Default/Preferences", b"{}");
+        dir.archivo("otro-programa/Default/Bookmarks", b"{}");
+
+        assert_eq!(
+            ordenadas(chromium_files_in(&dir.0)),
+            ordenadas(vec![chromium, chrome, brave])
+        );
+    }
+
+    #[test]
+    fn chromium_files_in_con_config_inexistente_da_una_lista_vacia() {
+        let dir = DirTemporal::nueva();
+        assert!(chromium_files_in(&dir.0.join("no-existe")).is_empty());
+    }
+
+    #[test]
+    fn leer_la_copia_devuelve_los_marcadores_y_no_toca_el_original() {
+        let dir = DirTemporal::nueva();
+        let base = dir.0.join("places.sqlite");
+        sembrar_firefox(&base, "https://uno.example/");
+        let antes = std::fs::read(&base).unwrap();
+
+        let list = read_firefox_copy(&base).unwrap();
+
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].url, "https://uno.example/");
+        assert_eq!(list[0].folder.as_deref(), Some("Lectura"));
+        assert!(base.is_file());
+        assert_eq!(std::fs::read(&base).unwrap(), antes);
+    }
+
+    #[test]
+    fn leer_la_copia_de_un_archivo_ausente_da_error() {
+        let dir = DirTemporal::nueva();
+        assert!(matches!(
+            read_firefox_copy(&dir.0.join("no-existe.sqlite")),
+            Err(BookmarkError::Io(_))
+        ));
+    }
+
+    #[test]
+    fn con_la_base_bloqueada_por_firefox_se_lee_una_copia() {
+        let dir = DirTemporal::nueva();
+        let base = dir.0.join("places.sqlite");
+        sembrar_firefox(&base, "https://uno.example/");
+
+        // Firefox corriendo: otra conexión tiene la base tomada en exclusiva.
+        let escritor = Connection::open(&base).unwrap();
+        escritor.execute_batch("BEGIN EXCLUSIVE").unwrap();
+
+        // Se confirma que la lectura directa sí choca con el bloqueo...
+        let directa = read_firefox(&base).unwrap_err();
+        assert!(
+            is_locked(&directa),
+            "se esperaba base bloqueada, salió: {directa}"
+        );
+
+        // ...y que aun así se devuelven los marcadores, desde la copia.
+        let list = parse_firefox_bookmarks(&base).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].url, "https://uno.example/");
+
+        escritor.execute_batch("ROLLBACK").unwrap();
+    }
+
+    #[test]
+    fn un_error_que_no_es_de_bloqueo_no_cuenta_como_base_bloqueada() {
+        assert!(!is_locked(&rusqlite::Error::QueryReturnedNoRows));
     }
 }
