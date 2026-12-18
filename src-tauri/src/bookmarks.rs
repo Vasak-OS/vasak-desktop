@@ -275,22 +275,26 @@ pub fn parse_firefox_bookmarks(path: &Path) -> Result<Vec<Bookmark>, BookmarkErr
     read_firefox(path).map_err(|error| BookmarkError::FirefoxDb(error.to_string()))
 }
 
-/// Lee los marcadores en sólo-lectura (ve el WAL commiteado) y, si esa apertura
-/// no puede leer la base, reintenta con `immutable=1`.
+/// Lee los marcadores en sólo-lectura, que ve el WAL commiteado. El respaldo con
+/// `immutable=1` entra SÓLO si la base no se puede ABRIR en sólo-lectura —el caso
+/// de un `-wal` huérfano de un cierre sucio, que sólo-lectura no puede
+/// inicializar—: lee el archivo principal ignorando ese WAL, una lectura
+/// best-effort que puede quedar atrás de lo último que Firefox commiteó antes del
+/// cierre (lo recupera en su próximo arranque), así que se avisa para no darla
+/// por completa. Un error de CONSULTA sobre una conexión ya abierta no cae al
+/// respaldo: se propaga tal cual, porque `immutable` no lo arreglaría.
 fn read_firefox(path: &Path) -> rusqlite::Result<Vec<Bookmark>> {
-    match read_firefox_with(path, open_firefox_readonly) {
-        Ok(bookmarks) => Ok(bookmarks),
-        Err(_) => read_firefox_with(path, open_firefox_immutable),
+    match open_firefox_readonly(path) {
+        Ok(conn) => query_firefox_bookmarks(&conn),
+        Err(error) => {
+            log::warn!(
+                "[bookmarks] Firefox {}: sólo-lectura no abrió ({error}); se lee con immutable, puede quedar atrás del -wal",
+                path.display()
+            );
+            let conn = open_firefox_immutable(path)?;
+            query_firefox_bookmarks(&conn)
+        }
     }
-}
-
-/// Abre la base con `open` y lee sus marcadores sobre esa conexión.
-fn read_firefox_with(
-    path: &Path,
-    open: fn(&Path) -> rusqlite::Result<Connection>,
-) -> rusqlite::Result<Vec<Bookmark>> {
-    let conn = open(path)?;
-    query_firefox_bookmarks(&conn)
 }
 
 /// Abre `places.sqlite` en sólo lectura. Con Firefox escribiendo (modo WAL) ve
@@ -965,6 +969,42 @@ mod tests {
         assert_eq!(nuevo.title, "NuevoWAL");
         assert_eq!(nuevo.folder.as_deref(), Some("Lectura"));
         assert!(list.iter().any(|b| b.url == "https://viejo.example/"));
+        drop(escritor);
+    }
+
+    #[test]
+    fn firefox_ve_un_marcador_cuando_el_esquema_vive_solo_en_el_wal() {
+        let dir = DirTemporal::nueva();
+        let base = dir.0.join("places.sqlite");
+
+        // Firefox recién creó la base: WAL desde el principio y sin checkpoint,
+        // así que hasta las tablas viven sólo en el `-wal`.
+        let escritor = Connection::open(&base).unwrap();
+        escritor
+            .query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))
+            .unwrap();
+        escritor
+            .execute_batch("PRAGMA wal_autocheckpoint = 0")
+            .unwrap();
+        escritor
+            .execute_batch(
+                "CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT);
+                 CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER,
+                     parent INTEGER, position INTEGER, title TEXT, guid TEXT);
+                 INSERT INTO moz_places (id, url) VALUES (1, 'https://solo-wal.example/');
+                 INSERT INTO moz_bookmarks (id, type, fk, parent, position, title, guid) VALUES
+                     (10, 2, NULL, 1, 0, 'Lectura', 'aBcDeFgHiJkL'),
+                     (11, 1, 1, 10, 0, 'SoloWAL', 'bm0000000011');",
+            )
+            .unwrap();
+
+        // El escritor sigue vivo durante la lectura.
+        let list = parse_firefox_bookmarks(&base).unwrap();
+
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].url, "https://solo-wal.example/");
+        assert_eq!(list[0].title, "SoloWAL");
+        assert_eq!(list[0].folder.as_deref(), Some("Lectura"));
         drop(escritor);
     }
 
