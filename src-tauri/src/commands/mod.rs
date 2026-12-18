@@ -4,6 +4,7 @@ pub(crate) mod assistant;
 mod audio;
 mod batch;
 mod battery;
+mod bookmarks;
 mod calendar;
 mod clipboard;
 mod compositor;
@@ -43,6 +44,7 @@ pub use audio::{
 };
 pub use batch::batch_invoke;
 pub use battery::{battery_exists, battery_fetch_info, get_battery_info};
+pub use bookmarks::{list_bookmarks, open_bookmark};
 pub use calendar::{calendar_locations, calendar_occurrences, calendar_tasks};
 pub use clipboard::{hide_clipboard, toggle_clipboard};
 pub use compositor::{

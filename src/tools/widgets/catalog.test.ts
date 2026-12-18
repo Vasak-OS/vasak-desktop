@@ -118,6 +118,7 @@ describe('escritorio nuevo', () => {
 
 	test('el catálogo sigue ofreciendo todos los widgets para sumarlos a mano', () => {
 		expect(Object.keys(WIDGETS).sort()).toEqual([
+			'bookmarks',
 			'calendar',
 			'clock',
 			'files',
@@ -126,6 +127,20 @@ describe('escritorio nuevo', () => {
 			'tasks',
 			'weather',
 		]);
+	});
+
+	test('el widget de marcadores está en el catálogo con su ficha completa', () => {
+		const entry = WIDGETS.bookmarks;
+
+		expect(entry.type).toBe('bookmarks');
+		expect(entry.labelKey).toBe('widgets.bookmarks.name');
+		expect(entry.descriptionKey).toBe('widgets.bookmarks.description');
+		expect(entry.icon).toBe('user-bookmarks-symbolic');
+		for (const side of ['w', 'h'] as const) {
+			expect(entry.min[side]).toBeGreaterThan(0);
+			expect(entry.min[side]).toBeLessThanOrEqual(entry.default[side]);
+			expect(entry.default[side]).toBeLessThanOrEqual(entry.max[side]);
+		}
 	});
 
 	test('un widget sumado a mano entra en el escritorio libre', () => {

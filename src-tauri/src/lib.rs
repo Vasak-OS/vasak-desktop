@@ -16,6 +16,7 @@ mod audio;
 mod audio_input;
 mod audio_native;
 mod bluetooth_audio_profile;
+mod bookmarks;
 /// La lógica de lectura del calendario desde el almacén local. Vive aparte de
 /// `commands/calendar.rs` (el envoltorio fino de Tauri) para que sus funciones
 /// y sus pruebas cuenten para la cobertura; ver la cabecera del módulo.
@@ -94,12 +95,13 @@ use commands::{
     get_keyboard_layout, get_last_log_lines, get_launcher_entries, get_log_file_path,
     get_menu_items, get_microphone, get_tray_items, get_tray_menu, get_tray_popup_data,
     get_windows, get_workspaces, hide_assistant, hide_clipboard, hide_control_center,
-    hide_wallpaper_picker, init_sni_watcher, invoke_notification_action, log_from_frontend, logout,
-    music_artwork, music_next_track, music_now_playing, music_play_pause, music_players,
-    music_previous_track, music_raise, music_select_player, music_set_loop, music_set_position,
-    music_set_shuffle, music_set_volume, music_stop, next_keyboard_layout, open_app, open_calendar,
-    open_settings, open_settings_section, open_tray_popup, phoenix_authorize, phoenix_info,
-    prepare_wallpaper, present_window, privacy_in_use, privacy_stop_screen, read_log_file, reboot,
+    hide_wallpaper_picker, init_sni_watcher, invoke_notification_action, list_bookmarks,
+    log_from_frontend, logout, music_artwork, music_next_track, music_now_playing,
+    music_play_pause, music_players, music_previous_track, music_raise, music_select_player,
+    music_set_loop, music_set_position, music_set_shuffle, music_set_volume, music_stop,
+    next_keyboard_layout, open_app, open_bookmark, open_calendar, open_settings,
+    open_settings_section, open_tray_popup, phoenix_authorize, phoenix_info, prepare_wallpaper,
+    present_window, privacy_in_use, privacy_stop_screen, read_log_file, reboot,
     request_calendar_access_again, send_notify, set_airplane_mode, set_audio_device,
     set_audio_input_device, set_audio_output, set_audio_volume, set_do_not_disturb, set_game_mode,
     set_keep_awake, set_menu_button, set_microphone_volume, set_panel_input_region, show_osd,
@@ -243,6 +245,8 @@ pub fn run() {
             calendar_occurrences,
             calendar_tasks,
             calendar_locations,
+            list_bookmarks,
+            open_bookmark,
             request_calendar_access_again,
             phoenix_info,
             phoenix_authorize,

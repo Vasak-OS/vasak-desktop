@@ -5,6 +5,7 @@ import { showContextMenu } from '@vasakgroup/plugin-vsk-contextual-menu';
 import { useI18n } from '@vasakgroup/tauri-plugin-i18n';
 import { ActionButton, ListCard } from '@vasakgroup/vue-libvasak';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import BookmarksWidget from '@/components/widgets/BookmarksWidget.vue';
 import CalendarWidget from '@/components/widgets/CalendarWidget.vue';
 import DesktopClockWidget from '@/components/widgets/DesktopClockWidget.vue';
 import FilesWidget from '@/components/widgets/FilesWidget.vue';
@@ -62,6 +63,7 @@ const widgetComponents: Record<WidgetType, unknown> = {
 	calendar: CalendarWidget,
 	system: SystemStatsWidget,
 	tasks: TasksWidget,
+	bookmarks: BookmarksWidget,
 };
 
 const container = ref<HTMLElement | null>(null);

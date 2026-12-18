@@ -1,7 +1,7 @@
 {
 	"name": "vasak-desktop",
 	"private": true,
-	"version": "1.88.1",
+	"version": "1.89.0",
 	"type": "module",
 	"engines": {
 		"bun": ">=1.2.21"
@@ -26,7 +26,7 @@
 		"@vasakgroup/plugin-bluetooth-manager": "^2.3.3",
 		"@vasakgroup/plugin-config-manager": "^2.13.1",
 		"@vasakgroup/plugin-display-manager": "^2.0.1",
-		"@vasakgroup/plugin-network-manager": "^2.3.1",
+		"@vasakgroup/plugin-network-manager": "^2.4.0",
 		"@vasakgroup/plugin-power-profiles": "^2.0.1",
 		"@vasakgroup/plugin-user-data": "^2.1.2",
 		"@vasakgroup/plugin-vicons": "^2.2.3",
@@ -36,8 +36,8 @@
 		"@vasakgroup/tauri-plugin-i18n": "^2.3.2",
 		"@vasakgroup/vue-libvasak": "^2.24.1",
 		"pinia": "^3.0.4",
-		"vue": "^3.5.47",
-		"vue-router": "^5.7.2"
+		"vue": "^3.5.48",
+		"vue-router": "^5.7.6"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.10",
@@ -45,7 +45,7 @@
 		"@tailwindcss/postcss": "^4.3.5",
 		"@tauri-apps/cli": "~2.12.6",
 		"@types/node": "^26.6.12",
-		"@vitejs/plugin-vue": "^6.1.1",
+		"@vitejs/plugin-vue": "^6.1.2",
 		"@vue/test-utils": "^2.6.0",
 		"happy-dom": "^21.0.4",
 		"postcss": "^8.5.35",
@@ -53,7 +53,7 @@
 		"terser": "^5.51.4",
 		"typescript": "~5.9.3",
 		"vite": "~7.3.8",
-		"vue-tsc": "^3.4.2"
+		"vue-tsc": "^3.4.3"
 	},
 	"vasak": {
 		"bibliotecasAtrasadas": {
