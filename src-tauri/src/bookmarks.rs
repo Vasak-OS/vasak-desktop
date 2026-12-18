@@ -135,7 +135,15 @@ pub fn firefox_databases_in(firefox_dir: &Path) -> Vec<PathBuf> {
 pub fn chromium_files_in(config_dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for browser in CHROMIUM_DIRS {
-        let Ok(entries) = std::fs::read_dir(config_dir.join(browser)) else {
+        let base = config_dir.join(browser);
+        // Opera en Linux guarda su `Bookmarks` directo en `~/.config/opera/`,
+        // sin carpeta de perfil; los demás lo tienen bajo «Default», «Profile
+        // N»… Se mira primero el directorio base y después los perfiles.
+        let direct = base.join("Bookmarks");
+        if direct.is_file() {
+            out.push(direct);
+        }
+        let Ok(entries) = std::fs::read_dir(&base) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -292,6 +300,11 @@ const FIREFOX_ROOT_GUIDS: &str =
 /// `type = 1` (los marcadores de verdad) y los une a `moz_places` por `fk`. Una
 /// fila de `moz_places` sin su marcador —el historial— nunca entra al resultado.
 /// La carpeta sale del padre (`type = 2`), salvo las raíces internas.
+///
+/// **Sin etiquetas:** Firefox guarda cada etiqueta como una fila extra `type = 1`
+/// con la misma URL, título nulo y padre una carpeta de etiqueta (hija de la raíz
+/// `tags________`). Se excluyen esas filas para no duplicar el marcador con la
+/// etiqueta como título y carpeta.
 fn query_firefox_bookmarks(conn: &Connection) -> rusqlite::Result<Vec<Bookmark>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT b.title, p.url, f.title
@@ -300,6 +313,10 @@ fn query_firefox_bookmarks(conn: &Connection) -> rusqlite::Result<Vec<Bookmark>>
          LEFT JOIN moz_bookmarks f
            ON f.id = b.parent AND f.type = 2 AND f.guid NOT IN ({FIREFOX_ROOT_GUIDS})
          WHERE b.type = 1
+           AND b.parent NOT IN (
+               SELECT tag.id FROM moz_bookmarks tag
+               JOIN moz_bookmarks tags_root ON tags_root.id = tag.parent
+               WHERE tags_root.guid = 'tags________')
          ORDER BY b.parent, b.position",
     ))?;
 
@@ -563,11 +580,14 @@ mod tests {
              INSERT INTO moz_bookmarks (id, type, fk, parent, position, title, guid) VALUES
                  (1, 2, NULL, 0, 0, '', 'root________'),
                  (2, 2, NULL, 1, 0, 'toolbar', 'toolbar_____'),
+                 (3, 2, NULL, 1, 1, 'tags', 'tags________'),
+                 (4, 2, NULL, 3, 0, 'importante', 'tagimportant'),
                  (10, 2, NULL, 2, 0, 'Lectura', 'aBcDeFgHiJkL'),
                  (11, 1, 1, 10, 0, 'Uno', 'bm0000000001'),
                  (12, 1, 2, 2, 0, 'Dos', 'bm0000000002'),
                  (13, 1, 4, 2, 1, 'Interno', 'bm0000000003'),
-                 (14, 1, 5, 10, 1, '', 'bm0000000004');",
+                 (14, 1, 5, 10, 1, '', 'bm0000000004'),
+                 (15, 1, 1, 4, 0, NULL, 'tag000000001');",
         )
         .unwrap();
         ruta
@@ -605,6 +625,25 @@ mod tests {
 
         // Una subcarpeta del toolbar creada por la persona: guid propio.
         assert_eq!(uno.folder.as_deref(), Some("Lectura"));
+    }
+
+    #[test]
+    fn firefox_una_etiqueta_no_duplica_ni_pisa_al_marcador() {
+        let base = base_firefox_de_muestra();
+        let list = parse_firefox_bookmarks(&base.0).unwrap();
+        let unos: Vec<&Bookmark> = list
+            .iter()
+            .filter(|b| b.url == "https://uno.example/")
+            .collect();
+
+        // La etiqueta «importante» es una fila extra con la misma url y título
+        // nulo (en el fixture viene antes que el marcador): no debe aparecer.
+        assert_eq!(unos.len(), 1);
+        assert_eq!(unos[0].title, "Uno");
+        assert_eq!(unos[0].folder.as_deref(), Some("Lectura"));
+        assert!(!list
+            .iter()
+            .any(|b| b.folder.as_deref() == Some("importante")));
     }
 
     #[test]
@@ -824,6 +863,19 @@ mod tests {
         assert_eq!(
             ordenadas(chromium_files_in(&dir.0)),
             ordenadas(vec![chromium, chrome, brave])
+        );
+    }
+
+    #[test]
+    fn chromium_files_in_encuentra_el_bookmarks_directo_de_opera() {
+        let dir = DirTemporal::nueva();
+        // Opera en Linux no tiene carpeta de perfil: el archivo está en la base.
+        let opera = dir.archivo("opera/Bookmarks", b"{}");
+        let chromium = dir.archivo("chromium/Default/Bookmarks", b"{}");
+
+        assert_eq!(
+            ordenadas(chromium_files_in(&dir.0)),
+            ordenadas(vec![opera, chromium])
         );
     }
 

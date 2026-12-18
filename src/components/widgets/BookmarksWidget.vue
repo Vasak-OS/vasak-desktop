@@ -48,7 +48,9 @@ async function open(bookmark: Bookmark): Promise<void> {
 	try {
 		await invoke('open_bookmark', { url: bookmark.url });
 	} catch (error) {
-		logError(`[widget-marcadores] no se pudo abrir ${bookmark.url}:`, error);
+		// Sin la URL en el log: es un dato del navegador y los registros quedan
+		// en disco. Alcanza con saber que una apertura falló.
+		logError('[widget-marcadores] no se pudo abrir un marcador:', error);
 	}
 }
 

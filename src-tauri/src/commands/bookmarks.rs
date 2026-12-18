@@ -18,14 +18,18 @@ use crate::logger::log_info;
 /// Todos los marcadores de los navegadores instalados, sin repetir por URL.
 ///
 /// Que un navegador no esté instalado no es un error: su carpeta no existe y se
-/// omite. Es un comando síncrono a propósito: lee SQLite, archivos y parsea JSON
-/// —todo bloqueante—, y Tauri corre los comandos síncronos en su propio pool, no
-/// en el runtime async, así que no traba un worker.
+/// omite. La lectura —descubrir perfiles, leer SQLite y parsear JSON— es
+/// bloqueante, así que corre en `spawn_blocking`: un comando síncrono bloquearía
+/// el hilo principal de Tauri y trabaría el resto del escritorio mientras tanto.
 #[tauri::command]
-pub fn list_bookmarks() -> Vec<Bookmark> {
-    let bookmarks = read_all(&firefox_databases(), &chromium_files());
-    log_info(&format!("[marcadores] {} marcadores", bookmarks.len()));
-    bookmarks
+pub async fn list_bookmarks() -> Vec<Bookmark> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let bookmarks = read_all(&firefox_databases(), &chromium_files());
+        log_info(&format!("[marcadores] {} marcadores", bookmarks.len()));
+        bookmarks
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Abre un marcador en el navegador por omisión.
