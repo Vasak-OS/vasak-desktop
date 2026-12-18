@@ -270,9 +270,9 @@ pub fn parse_firefox_bookmarks(path: &Path) -> Result<Vec<Bookmark>, BookmarkErr
 ///
 /// No hay respaldo a `immutable=1`. Si la base no se puede leer de forma
 /// coherente —el caso de un `-wal` huérfano de un cierre sucio, que sólo-lectura
-/// no puede inicializar (y que, según el SQLite empaquetado, puede fallar recién
-/// en la consulta)—, se devuelve el error y `read_all` saltea ese perfil con un
-/// aviso. Se prefiere no mostrar nada de ese perfil antes que leer el archivo
+/// no puede inicializar (el error puede surgir al abrir o al consultar, según la
+/// versión de SQLite)—, se devuelve el error y `read_all` saltea ese perfil con
+/// un aviso. Se prefiere no mostrar nada de ese perfil antes que leer el archivo
 /// principal ignorando el WAL y presentar esa lectura, posiblemente atrasada,
 /// como completa (decisión 2: lo que no se puede dar bien se muestra no
 /// disponible, nunca roto). Firefox recupera ese `-wal` en su próximo arranque.
