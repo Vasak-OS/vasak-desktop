@@ -39,8 +39,15 @@ const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 /** La cáscara `rgb(...)` / `hsl(...)` con el alfa `a`; el interior se valida aparte. */
 const COLOR_FUNC_SHELL = /^(?:rgba?|hsla?)\(([^)]+)\)$/i;
 
-/** Un canal de color: un número (entero o decimal, con signo) y un `%` opcional. */
-const COLOR_CHANNEL = /^[-+]?(?:\d+\.?\d*|\.\d+)%?$/;
+/**
+ * Un canal de color: un número (entero o decimal, con signo) y un `%` opcional.
+ *
+ * El decimal va como `\d+(?:\.\d+)?|\.\d+` y no como `\d+\.?\d*`: la segunda
+ * forma deja al `\d+` y al `\d*` pelearse por los mismos dígitos cuando la prueba
+ * falla al final, un retroceso super-lineal que no hace falta. Ésta no tiene esa
+ * ambigüedad, y de paso descarta el punto colgado (`123.`), que CSS tampoco acepta.
+ */
+const COLOR_CHANNEL = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)%?$/;
 
 /**
  * Si el texto es una función de color de CSS con **estructura** válida, no sólo
