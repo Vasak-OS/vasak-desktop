@@ -1,3 +1,5 @@
+import { defineComponent, h } from 'vue';
+
 /**
  * Lo que importa `ClipboardView.vue` desde `@/…` (vasak-desktop#217).
  *
@@ -9,6 +11,8 @@
  */
 export { clipboardClear, clipboardHistory, clipboardPick, hideClipboard } from '../../src/services/clipboard.service';
 export { type ClipboardEntry, filterEntries } from '../../src/tools/clipboard-filter';
+// El clasificador también es puro y el de verdad: la vista pide `describe`.
+export { describe } from '../../src/tools/clipboard-kind';
 
 /** Los manejadores que registró la vista; la prueba los dispara. */
 export const shownHandlers: Array<() => void> = [];
@@ -20,3 +24,17 @@ export const logged: unknown[][] = [];
 export function logError(...args: unknown[]): void {
 	logged.push(args);
 }
+
+/**
+ * `ClipboardPreview`, sin dibujo: una caja que dice el tipo y lo que se vería.
+ * La vista previa de verdad tiene su propia prueba; acá sólo importa que la
+ * vista le pase a cada fila la entrada ya clasificada.
+ */
+export default defineComponent({
+	name: 'ClipboardPreviewDouble',
+	props: { entry: { type: Object, required: true } },
+	setup(props) {
+		const entry = () => props.entry as { kind: string; text: string; host?: string; color?: string };
+		return () => h('div', { 'data-kind': entry().kind, 'data-host': entry().host, 'data-color': entry().color }, entry().text);
+	},
+});
