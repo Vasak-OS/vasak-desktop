@@ -68,7 +68,7 @@ export function upcomingRange(
 	now: Date,
 	days = UPCOMING_WINDOW_DAYS
 ): { from: string; to: string } {
-	const to = new Date(now.getTime());
+	const to = new Date(now);
 	to.setDate(to.getDate() + days);
 	return { from: now.toISOString(), to: to.toISOString() };
 }
