@@ -11,7 +11,7 @@ import { mount, type VueWrapper } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import type { CalendarOccurrence, CalendarReply } from '../src/services/calendar.service';
 import { loadComponent, useDom } from './support/mount-sfc';
-import { CALENDAR_CHANGED, sharedEvents, widget } from './support/upcoming-events-doubles';
+import { CALENDAR_CHANGED, gate, sharedEvents, widget } from './support/upcoming-events-doubles';
 
 const DOUBLES = join(import.meta.dir, 'support', 'upcoming-events-doubles.ts');
 const dom = useDom();
@@ -23,13 +23,15 @@ const settle = async () => {
 	}
 };
 
-const evento = (title: string, hour = 12): CalendarOccurrence => ({
+const HOUR = 3_600_000;
+/** Fechas relativas al reloj real: el widget descarta lo que ya terminó. */
+const evento = (title: string, hours = 3, duration = 1): CalendarOccurrence => ({
 	event_id: title,
 	occurrence_id: title,
 	calendar_id: 'c',
 	title,
-	start: new Date(2026, 11, 23, hour).toISOString(),
-	end: new Date(2026, 11, 23, hour + 1).toISOString(),
+	start: new Date(Date.now() + hours * HOUR).toISOString(),
+	end: new Date(Date.now() + (hours + duration) * HOUR).toISOString(),
 	all_day: false,
 	floating: false,
 	color: null,
@@ -39,7 +41,7 @@ const evento = (title: string, hour = 12): CalendarOccurrence => ({
 const lista = (...titles: string[]): CalendarReply => ({
 	state: 'ready',
 	truncated: false,
-	entries: titles.map((t, i) => evento(t, 9 + i)),
+	entries: titles.map((t, i) => evento(t, 3 + i)),
 });
 
 describe('la lista del widget de próximos eventos', () => {
@@ -56,6 +58,7 @@ describe('la lista del widget de próximos eventos', () => {
 	beforeEach(() => {
 		widget.reset();
 		sharedEvents.clear();
+		gate.reset();
 	});
 	afterEach(() => {
 		view?.unmount();
@@ -96,7 +99,7 @@ describe('la lista del widget de próximos eventos', () => {
 		widget.calls[0].resolve({
 			state: 'ready',
 			truncated: false,
-			entries: [evento('segundo', 15), evento('primero', 9)],
+			entries: [evento('segundo', 10), evento('primero', 3)],
 		});
 		await settle();
 
@@ -131,5 +134,45 @@ describe('la lista del widget de próximos eventos', () => {
 
 		expect(view.find('[data-upcoming-unavailable]').exists()).toBe(false);
 		expect(view.find('[data-upcoming-empty]').exists()).toBe(false);
+	});
+
+	test('un evento que ya terminó no aparece, uno en curso sí', async () => {
+		view = mount(Widget, { attachTo: document.body });
+		await settle();
+		widget.calls[0].resolve({
+			state: 'ready',
+			truncated: false,
+			entries: [evento('terminado', -5), evento('en curso', -1, 3), evento('futuro', 2)],
+		});
+		await settle();
+
+		const text = view.find('[data-upcoming-list]').text();
+		expect(text).not.toContain('terminado');
+		expect(text).toContain('en curso');
+		expect(text).toContain('futuro');
+	});
+
+	test('el primer pedido espera a que el listener esté enganchado', async () => {
+		gate.hold = true;
+		view = mount(Widget, { attachTo: document.body });
+		await settle();
+		expect(widget.calls).toHaveLength(0);
+
+		gate.release();
+		await settle();
+		expect(widget.calls).toHaveLength(1);
+	});
+
+	test('si se desmonta antes de que el listener esté listo, no pide nada', async () => {
+		gate.hold = true;
+		view = mount(Widget, { attachTo: document.body });
+		await settle();
+
+		view.unmount();
+		view = null;
+		gate.release();
+		await settle();
+
+		expect(widget.calls).toHaveLength(0);
 	});
 });

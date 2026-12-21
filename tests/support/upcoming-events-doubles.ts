@@ -8,6 +8,7 @@ import type { CalendarReply } from '../../src/services/calendar.service';
 
 export { localeTag } from '../../src/tools/calendar-sheet';
 export { dayChanged, todayIso } from '../../src/tools/calendar-widget';
+export { occurrenceKey } from '../../src/tools/date-board';
 export {
 	calendarLabel,
 	daysUntil,
@@ -32,8 +33,23 @@ export function calendarOccurrences(from: string, to: string): Promise<CalendarR
 }
 
 export const sharedEvents = new Map<string, () => void>();
+/** Con `hold`, `ready` no resuelve hasta que la prueba llama a `release`. */
+export const gate = {
+	hold: false,
+	release: () => {},
+	reset() {
+		this.hold = false;
+		this.release = () => {};
+	},
+};
 export function useSharedEvent(name: string, handler: () => void) {
 	sharedEvents.set(name, handler);
+	const ready = gate.hold
+		? new Promise<void>((resolve) => {
+				gate.release = resolve;
+			})
+		: Promise.resolve();
+	return { ready };
 }
 
 export const logError = () => {};
