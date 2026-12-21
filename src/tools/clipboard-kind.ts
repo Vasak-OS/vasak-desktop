@@ -40,8 +40,14 @@ const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
  * Una función de color de CSS cuyo interior es sólo números, comas, porcentajes,
  * espacios, puntos y la barra del alfa. No admite letras adentro, así no se come
  * `translate(…)` ni ninguna otra llamada que no sea un color.
+ *
+ * El interior va sin un `\s*` delante a propósito: la clase ya incluye `\s`, y un
+ * cuantificador que solapa con el `+` de al lado da retroceso cuadrático sobre
+ * una entrada crafteada (`rgb(` + muchos espacios + `x`), que acá es texto que
+ * copia cualquier app. Sin ese `\s*` el lenguaje aceptado es el mismo —el `+` se
+ * come los espacios iniciales— y el costo vuelve a ser lineal.
  */
-const FUNC_COLOR = /^(?:rgb|rgba|hsl|hsla)\(\s*[0-9.,%/\s-]+\)$/i;
+const FUNC_COLOR = /^(?:rgb|rgba|hsl|hsla)\([0-9.,%/\s-]+\)$/i;
 
 /** Si el texto, entero, es un color que CSS entiende. */
 export function isColor(trimmed: string): boolean {
