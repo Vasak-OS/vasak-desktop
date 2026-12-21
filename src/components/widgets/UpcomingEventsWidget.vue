@@ -22,7 +22,6 @@ import {
 	calendarOccurrences,
 } from '@/services/calendar.service';
 import { localeTag } from '@/tools/calendar-sheet';
-import { dayChanged, todayIso } from '@/tools/calendar-widget';
 import { occurrenceKey } from '@/tools/date-board';
 import { useSharedEvent } from '@/tools/event.bus';
 import {
@@ -40,8 +39,7 @@ const { t, locale } = useI18n();
 const language = computed(() => localeTag(locale.value));
 
 const reply = ref<CalendarReply | null>(null);
-const today = ref(todayIso());
-/** El reloj del widget: avanza con el timer para descartar lo que ya terminó. */
+/** El reloj del widget: avanza con el timer para mover la ventana con la hora. */
 const now = ref(new Date());
 const events = computed(() => upcomingFromReply(reply.value, now.value));
 const unavailable = computed(() => upcomingUnavailable(reply.value));
@@ -63,18 +61,19 @@ async function load(): Promise<void> {
 }
 
 /**
- * Como el calendario, el escritorio deja el widget montado por días. El timer
- * hace dos cosas con un solo reloj: adelanta `now` para que la lista suelte lo
- * que ya terminó, y al cruzar la medianoche vuelve a pedir la ventana del nuevo
- * día. Un minuto alcanza: es comparar fechas y filtrar en memoria.
+ * El escritorio deja el widget montado por días, así que la ventana de siete
+ * días tiene que correr con la hora sola. Un reloj de un minuto la mantiene
+ * viva con un solo tick: adelanta `now`, para que la lista suelte en el acto lo
+ * que ya terminó, y vuelve a pedir el rango con esa hora nueva, para que entren
+ * los eventos que cruzan el borde de los siete días. Sin esto el borde superior
+ * se quedaba quieto hasta un aviso del sincronizador o la medianoche, y lo ya
+ * pasado seguía en la lista. Un minuto alcanza: la lista se mueve por hora.
  */
-const DAY_CHECK_MS = 60_000;
-let dayTimer: ReturnType<typeof setInterval> | undefined;
+const WINDOW_REFRESH_MS = 60_000;
+let refreshTimer: ReturnType<typeof setInterval> | undefined;
 
-function onTick(): void {
+function refresh(): void {
 	now.value = new Date();
-	if (!dayChanged(today.value)) return;
-	today.value = todayIso();
 	void load();
 }
 
@@ -104,11 +103,11 @@ onMounted(() => {
 	void ready.then(() => {
 		if (live) void load();
 	});
-	dayTimer = setInterval(onTick, DAY_CHECK_MS);
+	refreshTimer = setInterval(refresh, WINDOW_REFRESH_MS);
 });
 onUnmounted(() => {
 	live = false;
-	if (dayTimer !== undefined) clearInterval(dayTimer);
+	if (refreshTimer !== undefined) clearInterval(refreshTimer);
 });
 </script>
 
