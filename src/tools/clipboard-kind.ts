@@ -36,22 +36,48 @@ export interface ClassifiedEntry extends ClipboardEntry {
 /** `#rgb`, `#rgba`, `#rrggbb` o `#rrggbbaa`: las cuatro formas hex de CSS. */
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
-/**
- * Una función de color de CSS cuyo interior es sólo números, comas, porcentajes,
- * espacios, puntos y la barra del alfa. No admite letras adentro, así no se come
- * `translate(…)` ni ninguna otra llamada que no sea un color.
- *
- * El interior va sin un `\s*` delante a propósito: la clase ya incluye `\s`, y un
- * cuantificador que solapa con el `+` de al lado da retroceso cuadrático sobre
- * una entrada crafteada (`rgb(` + muchos espacios + `x`), que acá es texto que
- * copia cualquier app. Sin ese `\s*` el lenguaje aceptado es el mismo —el `+` se
- * come los espacios iniciales— y el costo vuelve a ser lineal.
- */
-const FUNC_COLOR = /^(?:rgb|rgba|hsl|hsla)\([0-9.,%/\s-]+\)$/i;
+/** La cáscara `rgb(...)` / `hsl(...)` con el alfa `a`; el interior se valida aparte. */
+const COLOR_FUNC_SHELL = /^(?:rgba?|hsla?)\(([^)]+)\)$/i;
 
-/** Si el texto, entero, es un color que CSS entiende. */
+/** Un canal de color: un número (entero o decimal, con signo) y un `%` opcional. */
+const COLOR_CHANNEL = /^[-+]?(?:\d+\.?\d*|\.\d+)%?$/;
+
+/**
+ * Si el texto es una función de color de CSS con **estructura** válida, no sólo
+ * con caracteres plausibles. Validar sólo los caracteres dejaba pasar `rgb(1)` o
+ * `rgb( )`: CSS los rechaza y el swatch saldría vacío en vez de tratarse como
+ * texto. Acá se exigen tres canales numéricos —más un alfa opcional, por coma
+ * (forma vieja) o por `/` (forma nueva), nunca mezclados— y cada canal un número.
+ * Todo con `split` y pruebas ancladas: lineal y sin retroceso, aun sobre una
+ * entrada crafteada de 1 MiB (la cáscara exige cerrar con `)`, que no está).
+ */
+function isColorFunction(trimmed: string): boolean {
+	const shell = COLOR_FUNC_SHELL.exec(trimmed);
+	if (shell === null) return false;
+	const parts = (shell[1] as string).split('/');
+	if (parts.length > 2) return false;
+	const channelsPart = parts[0] as string;
+	const alpha = parts.length === 2 ? (parts[1] as string).trim() : null;
+	const commaSeparated = channelsPart.includes(',');
+	// La forma vieja (coma) y el alfa por `/` no se mezclan: CSS lo rechaza.
+	if (alpha !== null && commaSeparated) return false;
+	const channels = commaSeparated
+		? channelsPart.split(',').map((token) => token.trim())
+		: channelsPart
+				.trim()
+				.split(/\s+/)
+				.filter((token) => token !== '');
+	// Tres canales; con el alfa por coma, un cuarto; con el alfa por `/`, sólo tres.
+	const validCount =
+		alpha !== null ? channels.length === 3 : channels.length === 3 || channels.length === 4;
+	if (!validCount) return false;
+	if (alpha !== null && !COLOR_CHANNEL.test(alpha)) return false;
+	return channels.every((token) => COLOR_CHANNEL.test(token));
+}
+
+/** Si el texto, entero, es un color que CSS entiende (hex o función). */
 export function isColor(trimmed: string): boolean {
-	return HEX_COLOR.test(trimmed) || FUNC_COLOR.test(trimmed);
+	return HEX_COLOR.test(trimmed) || isColorFunction(trimmed);
 }
 
 /**

@@ -10,10 +10,16 @@
  *   persona, va por `:style` en tiempo de ejecución, no escrito en el fuente— y
  *   la cadena del color al lado.
  * - **enlace**: el host en grande y la URL entera, atenuada, debajo.
- * - **código**: un `CodeBlock` monoespaciado y acotado en alto. Es «resaltado»
- *   en el sentido de la caja de código: no hay coloreado por lenguaje (haría
- *   falta un tokenizador, y eso excede este cambio).
+ * - **código**: un `CodeBlock` monoespaciado, acotado en alto por un contenedor
+ *   (`max-h-32 overflow-hidden`) y no por la prop `maxHeight`: ésa le pone
+ *   `tabindex` al `pre`, un tope de tabulación extra dentro de la fila-botón que
+ *   no hace nada al activarse. Es «resaltado» en el sentido de la caja de código:
+ *   no hay coloreado por lenguaje (haría falta un tokenizador, y eso excede este
+ *   cambio).
  * - **texto**: el texto en una línea, como antes.
+ *
+ * El texto, el host y el enlace se truncan, así que cada uno lleva el texto
+ * entero en `title` para verlo al pasar por encima (la fila ya no pasa `:title`).
  *
  * El indicador de la izquierda sale del tema del sistema (`ThemeIcon`), salvo el
  * swatch del color, que es el dato mismo.
@@ -56,19 +62,17 @@ const kindLabel = computed(() => t(`views.clipboard.kinds.${props.entry.kind}`))
       :alt="kindLabel"
     />
 
-    <CodeBlock
+    <div
       v-if="entry.kind === 'code'"
-      :text="entry.text"
-      variant="code"
-      wrap
-      max-height="8rem"
-      :label="kindLabel"
-      class="min-w-0 grow"
-    />
-    <div v-else-if="entry.kind === 'link'" class="flex min-w-0 flex-col">
+      class="max-h-32 min-w-0 grow overflow-hidden"
+      :title="entry.text"
+    >
+      <CodeBlock :text="entry.text" variant="code" wrap :label="kindLabel" />
+    </div>
+    <div v-else-if="entry.kind === 'link'" class="flex min-w-0 flex-col" :title="entry.text">
       <span class="truncate text-tx-main text-body-s">{{ entry.host }}</span>
       <span class="truncate text-tx-muted text-label-xs">{{ entry.text }}</span>
     </div>
-    <span v-else class="truncate text-tx-main">{{ entry.text }}</span>
+    <span v-else class="truncate text-tx-main" :title="entry.text">{{ entry.text }}</span>
   </div>
 </template>
