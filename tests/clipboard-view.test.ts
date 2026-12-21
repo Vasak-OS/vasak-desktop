@@ -102,6 +102,23 @@ describe('la lista y el filtro', () => {
 	});
 });
 
+describe('la vista previa por tipo', () => {
+	test('cada fila recibe la entrada clasificada', async () => {
+		history = [
+			{ id: 4, text: 'const a = 1;\nconst b = 2;' },
+			{ id: 3, text: 'https://a.b/c' },
+			{ id: 2, text: '#ff8800' },
+			{ id: 1, text: 'hola' },
+		];
+		const view = await mountView();
+		const previews = view.findAll('[data-kind]');
+		expect(previews.map((p) => p.attributes('data-kind'))).toEqual(['code', 'link', 'color', 'text']);
+		expect(previews[1].attributes('data-host')).toBe('a.b');
+		expect(previews[2].attributes('data-color')).toBe('#ff8800');
+		view.unmount();
+	});
+});
+
 describe('elegir una entrada', () => {
 	test('la pone en el portapapeles y cierra, en ese orden', async () => {
 		history = [{ id: 42, text: 'para pegar' }];

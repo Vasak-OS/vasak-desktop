@@ -10,12 +10,14 @@
  * sólo pide la lista al abrirse y la vuelve a pedir en cada apertura (la ventana
  * se esconde, nunca se destruye, así que Vue no se vuelve a montar).
  *
- * Al elegir una entrada se pone en el portapapeles y se cierra. Sólo texto en
- * v1; las imágenes quedan para después.
+ * Al elegir una entrada se pone en el portapapeles y se cierra. El texto se
+ * clasifica (enlace/color/código/texto) para la vista previa (`ClipboardPreview`,
+ * vasak-desktop#345); la captura de imágenes queda para un seguimiento.
  */
 import { useI18n } from '@vasakgroup/tauri-plugin-i18n';
 import { EmptyState, ListRow, SearchField, ThemeIcon } from '@vasakgroup/vue-libvasak';
 import { computed, ref } from 'vue';
+import ClipboardPreview from '@/components/clipboard/ClipboardPreview.vue';
 import {
 	clipboardClear,
 	clipboardHistory,
@@ -23,6 +25,7 @@ import {
 	hideClipboard,
 } from '@/services/clipboard.service';
 import { type ClipboardEntry, filterEntries } from '@/tools/clipboard-filter';
+import { describe } from '@/tools/clipboard-kind';
 import { useSharedEvent } from '@/tools/event.bus';
 import { logError } from '@/utils/logger';
 
@@ -32,7 +35,7 @@ const entries = ref<ClipboardEntry[]>([]);
 const filter = ref('');
 
 const isEmpty = computed(() => entries.value.length === 0);
-const shown = computed(() => filterEntries(entries.value, filter.value));
+const shown = computed(() => filterEntries(entries.value, filter.value).map(describe));
 
 async function refresh(): Promise<void> {
 	try {
@@ -101,12 +104,10 @@ useSharedEvent('window-shown', () => {
         v-for="entry in shown"
         :key="entry.id"
         role="button"
-        icon="edit-paste"
-        icon-type="symbol"
-        :title="entry.text"
-        truncate
         @click="pick(entry.id)"
-      />
+      >
+        <ClipboardPreview :entry="entry" />
+      </ListRow>
     </div>
   </main>
 </template>

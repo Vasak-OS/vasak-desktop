@@ -41,6 +41,11 @@ views:
     search: Search history
     clear: Clear history
     empty: Nothing in the clipboard history yet
+    kinds:
+      link: Link
+      color: Color
+      code: Code
+      text: Text
   privacyApplet:
     title: Camera, microphone and screen
     subtitle: What is using each one right now.
