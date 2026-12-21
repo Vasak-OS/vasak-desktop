@@ -35,11 +35,26 @@ describe('colores', () => {
 		expect(classify('translate(10px, 20px)')).toBe('text');
 	});
 
-	test.each(['rgb(255, 0, 0)', 'rgba(0,0,0,0.5)', 'hsl(120, 50%, 50%)', 'hsla(0,0%,0%/.3)', 'rgb( 1 2 3 )'])(
+	test.each([
+		'rgb(255, 0, 0)',
+		'rgba(0,0,0,0.5)',
+		'hsl(120, 50%, 50%)',
+		'rgb( 1 2 3 )',
+		'hsl(0 0% 0% / .3)',
+		'hsla(0, 0%, 0%, 0.3)',
+	])(
 		'«%s» sigue siendo color',
 		(text) => {
 			expect(isColor(text)).toBe(true);
 			expect(classify(text)).toBe('color');
+		},
+	);
+
+	test.each(['rgb(1)', 'rgb( )', 'rgb()', 'rgb(1, 2 3)', 'hsla(0,0%,0%/.3)', 'rgb(1, 2, 3, 4, 5)', 'rgb(1 / 2 / 3)'])(
+		'«%s» está mal formado y no es color',
+		(text) => {
+			expect(isColor(text)).toBe(false);
+			expect(classify(text)).toBe('text');
 		},
 	);
 

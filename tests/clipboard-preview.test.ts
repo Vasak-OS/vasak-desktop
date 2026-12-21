@@ -53,6 +53,19 @@ describe('la vista previa por tipo', () => {
 		view.unmount();
 	});
 
+	test('el texto truncado expone el texto entero en el title', async () => {
+		const long = 'x'.repeat(300);
+		const view = await show(long);
+		expect(view.find(`[title="${long}"]`).exists()).toBe(true);
+		view.unmount();
+	});
+
+	test('el host y la URL de un enlace exponen la URL entera en el title', async () => {
+		const view = await show('https://example.com/ruta/larga?x=1');
+		expect(view.find('[title="https://example.com/ruta/larga?x=1"]').exists()).toBe(true);
+		view.unmount();
+	});
+
 	test('el código va en un bloque con su texto', async () => {
 		const text = 'function f() {\n  return 1;\n}';
 		const view = await show(text);
