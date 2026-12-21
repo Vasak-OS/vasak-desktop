@@ -35,6 +35,22 @@ describe('colores', () => {
 		expect(classify('translate(10px, 20px)')).toBe('text');
 	});
 
+	test.each(['rgb(255, 0, 0)', 'rgba(0,0,0,0.5)', 'hsl(120, 50%, 50%)', 'hsla(0,0%,0%/.3)', 'rgb( 1 2 3 )'])(
+		'«%s» sigue siendo color',
+		(text) => {
+			expect(isColor(text)).toBe(true);
+			expect(classify(text)).toBe('color');
+		},
+	);
+
+	test('una entrada patológica de espacios no cuelga el clasificador (ReDoS)', () => {
+		const hostile = `rgb(${' '.repeat(200_000)}x`;
+		const start = performance.now();
+		expect(isColor(hostile)).toBe(false);
+		expect(classify(hostile)).toBe('text');
+		expect(performance.now() - start).toBeLessThan(1000);
+	}, 20_000);
+
 	test('describe pone el color recortado para el swatch', () => {
 		expect(describeEntry({ id: 1, text: '  #1a2b3c \n' })).toEqual({ id: 1, text: '  #1a2b3c \n', kind: 'color', color: '#1a2b3c' });
 	});
