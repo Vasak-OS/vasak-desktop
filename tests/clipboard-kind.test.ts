@@ -50,13 +50,18 @@ describe('colores', () => {
 		},
 	);
 
-	test.each(['rgb(1)', 'rgb( )', 'rgb()', 'rgb(1, 2 3)', 'hsla(0,0%,0%/.3)', 'rgb(1, 2, 3, 4, 5)', 'rgb(1 / 2 / 3)'])(
+	test.each(['rgb(1)', 'rgb( )', 'rgb()', 'rgb(1, 2 3)', 'hsla(0,0%,0%/.3)', 'rgb(1, 2, 3, 4, 5)', 'rgb(1 / 2 / 3)', 'rgb(1 2 3 4)', 'hsl(1 2% 3% 4)'])(
 		'«%s» está mal formado y no es color',
 		(text) => {
 			expect(isColor(text)).toBe(false);
 			expect(classify(text)).toBe('text');
 		},
 	);
+
+	test('el alfa como cuarto valor sólo vale con comas', () => {
+		expect(isColor('rgb(1,2,3,0.5)')).toBe(true);
+		expect(isColor('rgb(1 2 3 / 0.5)')).toBe(true);
+	});
 
 	test('una entrada patológica de espacios no cuelga el clasificador (ReDoS)', () => {
 		const hostile = `rgb(${' '.repeat(200_000)}x`;
