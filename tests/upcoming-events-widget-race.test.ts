@@ -5,7 +5,7 @@
  * todavía en vuelo y el viejo contesta último, la lista no puede quedar con lo
  * viejo. Se monta el widget de verdad con el servicio doblado.
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { join } from 'node:path';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { nextTick } from 'vue';
@@ -150,6 +150,29 @@ describe('la lista del widget de próximos eventos', () => {
 		expect(text).not.toContain('terminado');
 		expect(text).toContain('en curso');
 		expect(text).toContain('futuro');
+	});
+
+	test('el timer repone el borde superior de la ventana con la hora nueva', async () => {
+		jest.useFakeTimers();
+		try {
+			view = mount(Widget, { attachTo: document.body });
+			await settle();
+			expect(widget.calls).toHaveLength(1);
+			const from0 = widget.calls[0].from;
+			widget.calls[0].resolve(lista('reunión'));
+			await settle();
+
+			jest.advanceTimersByTime(60_000);
+			await settle();
+
+			expect(widget.calls.length).toBeGreaterThan(1);
+			const { from, to } = widget.calls[widget.calls.length - 1];
+			const corrido = new Date(from).getTime() - new Date(from0).getTime();
+			expect(Math.abs(corrido - 60_000)).toBeLessThan(5_000);
+			expect(new Date(to).getTime() - new Date(from).getTime()).toBe(7 * 86_400_000);
+		} finally {
+			jest.useRealTimers();
+		}
 	});
 
 	test('el primer pedido espera a que el listener esté enganchado', async () => {
