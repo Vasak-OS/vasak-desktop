@@ -71,17 +71,69 @@ export function linkHost(trimmed: string): string | null {
 	}
 }
 
-/** Las palabras que, al abrir una línea, delatan código de algún lenguaje. */
-const CODE_KEYWORD =
-	/^\s*(?:function|const|let|var|def|class|import|export|return|if|for|while|switch|public|private|protected|fn|async|await|package|namespace|using|#include|#define|SELECT|INSERT|UPDATE|DELETE)\b/i;
+/**
+ * Las palabras que, al abrir una línea, delatan código de algún lenguaje.
+ *
+ * Es un conjunto y no una alternación en una regex a propósito: la regex gigante
+ * dispara el aviso de complejidad y, token contra conjunto, el criterio es el
+ * mismo —la primera palabra de la línea tiene que ser exactamente una de éstas,
+ * no un prefijo (`return` sí, `returned` no)—.
+ */
+const CODE_KEYWORDS = new Set([
+	'function',
+	'const',
+	'let',
+	'var',
+	'def',
+	'class',
+	'import',
+	'export',
+	'return',
+	'if',
+	'for',
+	'while',
+	'switch',
+	'public',
+	'private',
+	'protected',
+	'fn',
+	'async',
+	'await',
+	'package',
+	'namespace',
+	'using',
+	'#include',
+	'#define',
+	'select',
+	'insert',
+	'update',
+	'delete',
+]);
 
-/** Operadores y signos que casi no aparecen en prosa pero sí en código. */
-const CODE_SYMBOL = /=>|::|==|!=|<=|>=|&&|\|\||\+\+|--|\{|\}|;\s*$|\)\s*\{|<\/?[a-z][\w-]*>/i;
+/** La primera palabra de la línea (letras o `#`), para mirarla contra el conjunto. */
+const FIRST_WORD = /^\s*([#a-z]+)/i;
+
+/** Operadores de dos signos que casi no aparecen en prosa pero sí en código. */
+const CODE_OPERATORS = ['=>', '::', '==', '!=', '<=', '>=', '&&', '||', '++', '--', '{', '}'];
+
+/** Signos de código que dependen de su lugar: fin de línea, apertura de bloque, etiqueta. */
+const CODE_SHAPE = /;\s*$|\)\s*\{|<\/?[a-z][\w-]*>/i;
+
+/** Si la línea abre con una palabra clave de código. */
+function startsWithKeyword(line: string): boolean {
+	const first = FIRST_WORD.exec(line);
+	return first !== null && CODE_KEYWORDS.has(first[1].toLowerCase());
+}
+
+/** Si la línea trae algún operador o signo propio de código. */
+function hasCodeSymbol(line: string): boolean {
+	return CODE_OPERATORS.some((operator) => line.includes(operator)) || CODE_SHAPE.test(line);
+}
 
 /** Una línea parece código si abre con sangría, con palabra clave o con signos. */
 function lineLooksLikeCode(line: string): boolean {
 	if (line.trim() === '') return false;
-	return /^[ \t]/.test(line) || CODE_KEYWORD.test(line) || CODE_SYMBOL.test(line);
+	return /^[ \t]/.test(line) || startsWithKeyword(line) || hasCodeSymbol(line);
 }
 
 /**
