@@ -169,7 +169,53 @@ describe('la lista del widget de próximos eventos', () => {
 			const { from, to } = widget.calls[widget.calls.length - 1];
 			const corrido = new Date(from).getTime() - new Date(from0).getTime();
 			expect(Math.abs(corrido - 60_000)).toBeLessThan(5_000);
-			expect(new Date(to).getTime() - new Date(from).getTime()).toBe(7 * 86_400_000);
+			// Siete días de calendario locales, no 168 h: con un cambio de hora (DST)
+			// de por medio el intervalo real es de 167 o 169 h.
+			const esperado = new Date(from);
+			esperado.setDate(esperado.getDate() + 7);
+			expect(new Date(to).getTime()).toBe(esperado.getTime());
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	test('el timer no arranca antes de que el listener esté listo', async () => {
+		jest.useFakeTimers();
+		try {
+			gate.hold = true;
+			view = mount(Widget, { attachTo: document.body });
+			await settle();
+
+			jest.advanceTimersByTime(60_000);
+			await settle();
+			expect(widget.calls).toHaveLength(0);
+
+			gate.release();
+			await settle();
+			expect(widget.calls).toHaveLength(1);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	test('el timer no pide de nuevo mientras hay un pedido en vuelo', async () => {
+		jest.useFakeTimers();
+		try {
+			view = mount(Widget, { attachTo: document.body });
+			await settle();
+			expect(widget.calls).toHaveLength(1);
+
+			// El pedido inicial sigue sin contestar: el tick no arranca otro encima.
+			jest.advanceTimersByTime(60_000);
+			await settle();
+			expect(widget.calls).toHaveLength(1);
+
+			// Contestado, el siguiente tick sí repone la ventana.
+			widget.calls[0].resolve(lista('reunión'));
+			await settle();
+			jest.advanceTimersByTime(60_000);
+			await settle();
+			expect(widget.calls).toHaveLength(2);
 		} finally {
 			jest.useRealTimers();
 		}
