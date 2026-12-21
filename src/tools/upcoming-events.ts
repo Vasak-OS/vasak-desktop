@@ -89,7 +89,7 @@ export function upcomingFromReply(
 ): CalendarOccurrence[] {
 	if (reply?.state !== 'ready') return [];
 	const live = now
-		? reply.entries.filter((entry) => endDate(entry).getTime() > now.getTime())
+		? reply.entries.filter((entry) => endDate(entry) > now)
 		: reply.entries;
 	return [...live].sort((a, b) => startDate(a).getTime() - startDate(b).getTime());
 }
