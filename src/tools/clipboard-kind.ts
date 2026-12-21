@@ -67,9 +67,12 @@ function isColorFunction(trimmed: string): boolean {
 				.trim()
 				.split(/\s+/)
 				.filter((token) => token !== '');
-	// Tres canales; con el alfa por coma, un cuarto; con el alfa por `/`, sólo tres.
-	const validCount =
-		alpha !== null ? channels.length === 3 : channels.length === 3 || channels.length === 4;
+	// Tres canales. Un cuarto (el alfa) sólo en la forma vieja, separada por comas:
+	// en la forma moderna (espacios) el alfa va por `/`, así que `rgb(1 2 3 4)` no
+	// es color aunque CSS lo rechace sólo por eso.
+	const validCount = commaSeparated
+		? channels.length === 3 || channels.length === 4
+		: channels.length === 3;
 	if (!validCount) return false;
 	if (alpha !== null && !COLOR_CHANNEL.test(alpha)) return false;
 	return channels.every((token) => COLOR_CHANNEL.test(token));
