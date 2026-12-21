@@ -2,14 +2,16 @@
 /**
  * Los próximos eventos del escritorio (vasak-desktop#112): lo que viene en la
  * agenda, de ahora en adelante, en orden, con su día, su hora y el calendario
- * de donde sale. El widget de calendario muestra el mes y lo de hoy; éste, lo
- * que sigue.
+ * de donde sale cada evento. El widget de calendario muestra el mes y lo de
+ * hoy; éste, lo que sigue.
  *
  * Los eventos salen del almacén local de vasak-accounts, por
  * `calendar.service.ts`, como el calendario y el tablero de fecha: se piden al
  * montar, al cruzar la medianoche (la ventana corre con el día) y cuando el
- * sincronizador trae algo. Sin servicio, sin permiso o con un error se dice y
- * no se inventa una lista vacía; si no hay nada por venir, también se dice.
+ * sincronizador trae algo. El mismo reloj que mira la medianoche descarta cada
+ * minuto lo que ya terminó, para que un evento no quede listado después de
+ * pasar. Sin servicio, sin permiso o con un error se dice y no se inventa una
+ * lista vacía; si no hay nada por venir, también se dice.
  */
 import { useI18n } from '@vasakgroup/tauri-plugin-i18n';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
@@ -21,6 +23,7 @@ import {
 } from '@/services/calendar.service';
 import { localeTag } from '@/tools/calendar-sheet';
 import { dayChanged, todayIso } from '@/tools/calendar-widget';
+import { occurrenceKey } from '@/tools/date-board';
 import { useSharedEvent } from '@/tools/event.bus';
 import {
 	calendarLabel,
@@ -38,7 +41,9 @@ const language = computed(() => localeTag(locale.value));
 
 const reply = ref<CalendarReply | null>(null);
 const today = ref(todayIso());
-const events = computed(() => upcomingFromReply(reply.value));
+/** El reloj del widget: avanza con el timer para descartar lo que ya terminó. */
+const now = ref(new Date());
+const events = computed(() => upcomingFromReply(reply.value, now.value));
 const unavailable = computed(() => upcomingUnavailable(reply.value));
 
 /** El último pedido: una respuesta que llega tarde no pisa a la nueva. */
@@ -58,21 +63,23 @@ async function load(): Promise<void> {
 }
 
 /**
- * Como el calendario, el escritorio deja el widget montado por días. Sin esto,
- * al cruzar la medianoche la ventana se queda anclada en el ayer hasta que el
- * sincronizador mande algo. Un minuto alcanza: es una comparación de dos fechas.
+ * Como el calendario, el escritorio deja el widget montado por días. El timer
+ * hace dos cosas con un solo reloj: adelanta `now` para que la lista suelte lo
+ * que ya terminó, y al cruzar la medianoche vuelve a pedir la ventana del nuevo
+ * día. Un minuto alcanza: es comparar fechas y filtrar en memoria.
  */
 const DAY_CHECK_MS = 60_000;
 let dayTimer: ReturnType<typeof setInterval> | undefined;
 
-function onDayRollover(): void {
+function onTick(): void {
+	now.value = new Date();
 	if (!dayChanged(today.value)) return;
 	today.value = todayIso();
 	void load();
 }
 
 function dayLabel(entry: CalendarOccurrence): string {
-	const diff = daysUntil(entry, new Date());
+	const diff = daysUntil(entry, now.value);
 	if (diff <= 0) return t('widgets.upcoming.today');
 	if (diff === 1) return t('widgets.upcoming.tomorrow');
 	return eventDay(entry, language.value);
@@ -82,14 +89,27 @@ function timeLabel(entry: CalendarOccurrence): string {
 	return entry.all_day ? t('widgets.upcoming.allDay') : eventTime(entry, language.value);
 }
 
+/**
+ * El listener nativo de `CALENDAR_CHANGED` se engancha de forma asíncrona. Si
+ * este widget es el primer suscriptor y el sincronizador avisa en el hueco
+ * entre suscribirse y enganchar, ese aviso se perdería y la lista quedaría con
+ * lo viejo hasta el próximo cambio o la medianoche. `useSharedEvent` resuelve
+ * `ready` cuando el listener quedó enganchado: se espera antes del primer
+ * pedido. Si el widget se desmontó mientras tanto, no se pide nada.
+ */
+const { ready } = useSharedEvent(CALENDAR_CHANGED, () => void load());
+let live = true;
+
 onMounted(() => {
-	void load();
-	dayTimer = setInterval(onDayRollover, DAY_CHECK_MS);
+	void ready.then(() => {
+		if (live) void load();
+	});
+	dayTimer = setInterval(onTick, DAY_CHECK_MS);
 });
 onUnmounted(() => {
+	live = false;
 	if (dayTimer !== undefined) clearInterval(dayTimer);
 });
-useSharedEvent(CALENDAR_CHANGED, () => void load());
 </script>
 
 <template>
@@ -105,7 +125,7 @@ useSharedEvent(CALENDAR_CHANGED, () => void load());
       {{ t('widgets.upcoming.empty') }}
     </p>
     <ul v-else class="m-0 min-h-0 flex-1 list-none overflow-y-auto p-0" data-upcoming-list>
-      <li v-for="entry in events" :key="entry.occurrence_id" class="flex min-w-0 flex-col py-[0.6cqmin]">
+      <li v-for="entry in events" :key="`${occurrenceKey(entry)}#${entry.start}`" class="flex min-w-0 flex-col py-[0.6cqmin]">
         <div class="flex min-w-0 items-baseline text-[clamp(0.7rem,5cqmin,1rem)] text-tx-main" style="column-gap: 0.45rem">
           <span class="shrink-0 tabular-nums text-tx-muted">{{ dayLabel(entry) }}</span>
           <span class="shrink-0 tabular-nums text-tx-muted">{{ timeLabel(entry) }}</span>
