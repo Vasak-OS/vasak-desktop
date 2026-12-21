@@ -1,7 +1,7 @@
 {
 	"name": "vasak-desktop",
 	"private": true,
-	"version": "1.89.0",
+	"version": "1.90.0",
 	"type": "module",
 	"engines": {
 		"bun": ">=1.2.21"
@@ -53,7 +53,7 @@
 		"terser": "^5.51.4",
 		"typescript": "~5.9.3",
 		"vite": "~7.3.8",
-		"vue-tsc": "^3.4.3"
+		"vue-tsc": "^3.4.4"
 	},
 	"vasak": {
 		"bibliotecasAtrasadas": {

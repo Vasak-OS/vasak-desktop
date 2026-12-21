@@ -125,6 +125,7 @@ describe('escritorio nuevo', () => {
 			'music',
 			'system',
 			'tasks',
+			'upcoming',
 			'weather',
 		]);
 	});
@@ -136,6 +137,20 @@ describe('escritorio nuevo', () => {
 		expect(entry.labelKey).toBe('widgets.bookmarks.name');
 		expect(entry.descriptionKey).toBe('widgets.bookmarks.description');
 		expect(entry.icon).toBe('user-bookmarks-symbolic');
+		for (const side of ['w', 'h'] as const) {
+			expect(entry.min[side]).toBeGreaterThan(0);
+			expect(entry.min[side]).toBeLessThanOrEqual(entry.default[side]);
+			expect(entry.default[side]).toBeLessThanOrEqual(entry.max[side]);
+		}
+	});
+
+	test('el widget de próximos eventos está en el catálogo con su ficha completa', () => {
+		const entry = WIDGETS.upcoming;
+
+		expect(entry.type).toBe('upcoming');
+		expect(entry.labelKey).toBe('widgets.upcoming.name');
+		expect(entry.descriptionKey).toBe('widgets.upcoming.description');
+		expect(entry.icon).toBe('appointment-soon-symbolic');
 		for (const side of ['w', 'h'] as const) {
 			expect(entry.min[side]).toBeGreaterThan(0);
 			expect(entry.min[side]).toBeLessThanOrEqual(entry.default[side]);
