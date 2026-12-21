@@ -23,6 +23,7 @@ export type WidgetType =
 	| 'weather'
 	| 'files'
 	| 'calendar'
+	| 'upcoming'
 	| 'system'
 	| 'tasks'
 	| 'bookmarks';
@@ -106,6 +107,19 @@ export const WIDGETS: Record<WidgetType, WidgetDefinition> = {
 		default: { w: 6, h: 6 },
 		min: { w: 6, h: 6 },
 		max: { w: 10, h: 10 },
+		unique: true,
+	},
+	upcoming: {
+		type: 'upcoming',
+		labelKey: 'widgets.upcoming.name',
+		descriptionKey: 'widgets.upcoming.description',
+		icon: 'appointment-soon-symbolic',
+		// Una lista vertical, como las tareas y los marcadores: por omisión
+		// entran unos cuantos eventos con su día y su calendario, y se puede
+		// estirar para ver toda la semana o achicar a una columna al costado.
+		default: { w: 6, h: 8 },
+		min: { w: 4, h: 4 },
+		max: { w: 12, h: 16 },
 		unique: true,
 	},
 	tasks: {

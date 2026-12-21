@@ -631,6 +631,15 @@ widgets:
     noEventsToday: Hoy no tenés eventos
     unavailable: El calendario no está disponible
     allDay: Todo el día
+  upcoming:
+    name: Próximos eventos
+    description: Lo que viene en tu agenda
+    heading: Próximos eventos
+    empty: No hay próximos eventos
+    unavailable: El calendario no está disponible
+    allDay: Todo el día
+    today: Hoy
+    tomorrow: Mañana
   system:
     name: Sistema
     description: CPU, memoria, red y temperatura
