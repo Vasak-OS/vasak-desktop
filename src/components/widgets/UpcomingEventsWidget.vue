@@ -46,10 +46,13 @@ const unavailable = computed(() => upcomingUnavailable(reply.value));
 
 /** El último pedido: una respuesta que llega tarde no pisa a la nueva. */
 let request = 0;
+/** Si hay un pedido en vuelo: el refresh del timer no arranca otro encima. */
+let loading = false;
 
 async function load(): Promise<void> {
 	const { from, to } = upcomingRange(new Date());
 	const mine = ++request;
+	loading = true;
 	try {
 		const result = await calendarOccurrences(from, to);
 		if (mine === request) reply.value = result;
@@ -57,6 +60,10 @@ async function load(): Promise<void> {
 		if (mine !== request) return;
 		reply.value = { state: 'failed', detail: String(error) };
 		logError('[widget-proximos-eventos] no se pudieron leer los próximos eventos:', error);
+	} finally {
+		// Sólo el pedido más nuevo suelta el cerrojo: uno viejo que llega tarde
+		// no lo abre mientras el nuevo sigue en vuelo.
+		if (mine === request) loading = false;
 	}
 }
 
@@ -67,14 +74,19 @@ async function load(): Promise<void> {
  * que ya terminó, y vuelve a pedir el rango con esa hora nueva, para que entren
  * los eventos que cruzan el borde de los siete días. Sin esto el borde superior
  * se quedaba quieto hasta un aviso del sincronizador o la medianoche, y lo ya
- * pasado seguía en la lista. Un minuto alcanza: la lista se mueve por hora.
+ * pasado seguía en la lista.
+ *
+ * No vuelve a pedir si ya hay un pedido en vuelo: el almacén puede tardar (su
+ * tiempo límite es de 150 s), y arrancar otro cada minuto encima descartaría el
+ * que está por contestar y dejaría la lista en blanco. Adelantar `now` no
+ * cuesta nada y suelta lo terminado igual.
  */
 const WINDOW_REFRESH_MS = 60_000;
 let refreshTimer: ReturnType<typeof setInterval> | undefined;
 
 function refresh(): void {
 	now.value = new Date();
-	void load();
+	if (!loading) void load();
 }
 
 function dayLabel(entry: CalendarOccurrence): string {
@@ -94,16 +106,19 @@ function timeLabel(entry: CalendarOccurrence): string {
  * entre suscribirse y enganchar, ese aviso se perdería y la lista quedaría con
  * lo viejo hasta el próximo cambio o la medianoche. `useSharedEvent` resuelve
  * `ready` cuando el listener quedó enganchado: se espera antes del primer
- * pedido. Si el widget se desmontó mientras tanto, no se pide nada.
+ * pedido y de arrancar el timer, así ni la carga inicial ni el refresh piden
+ * nada antes de tiempo. Si el widget se desmontó mientras tanto, no se pide
+ * nada ni se arma el timer.
  */
 const { ready } = useSharedEvent(CALENDAR_CHANGED, () => void load());
 let live = true;
 
 onMounted(() => {
 	void ready.then(() => {
-		if (live) void load();
+		if (!live) return;
+		void load();
+		refreshTimer = setInterval(refresh, WINDOW_REFRESH_MS);
 	});
-	refreshTimer = setInterval(refresh, WINDOW_REFRESH_MS);
 });
 onUnmounted(() => {
 	live = false;
