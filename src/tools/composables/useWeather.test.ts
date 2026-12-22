@@ -227,4 +227,45 @@ describe('las unidades del clima', () => {
 		expect(calls.slice(mark).map((call) => call.cmd)).toContain('weather_invalidate');
 		expect(requested).toEqual([forecastUrl(place, imperial)]);
 	});
+
+	test('si la unidad cambia con un pedido en vuelo, al terminar vuelve a pedir en la unidad nueva', async () => {
+		const configChanged = () => Promise.all((listeners['config-changed'] ?? []).map((l) => l({})));
+		// Parte de la unidad imperial (la del test anterior) y se cuelga el primer pedido.
+		setUnits(imperial);
+		handlers.weather_claim = () => true;
+		handlers.weather_place = () => place;
+		let finish: (response: Response) => void = () => {};
+		const hung = new Promise<Response>((done) => {
+			finish = done;
+		});
+		let first = true;
+		respond = async () => {
+			if (!first) return new Response(JSON.stringify(saved));
+			first = false;
+			return hung;
+		};
+		requested.length = 0;
+		const mark = calls.length;
+
+		const inFlight = weather.refresh();
+		await settle();
+		expect(requested).toEqual([forecastUrl(place, imperial)]);
+
+		// Con el pedido colgado, la persona vuelve a métrico en Ajustes.
+		handlers[readConfig] = () =>
+			JSON.stringify({ weather: { temperature: 'celsius', wind_speed: 'kmh' } });
+		await configChanged();
+		await settle();
+		expect(requested).toHaveLength(1);
+
+		// El pedido viejo termina en la unidad vieja...
+		finish(new Response(JSON.stringify(saved)));
+		await inFlight;
+		await settle();
+
+		// ...y no deja el cache fresco en °F: se vence y se vuelve a pedir en la nueva.
+		expect(requested).toEqual([forecastUrl(place, imperial), forecastUrl(place)]);
+		const cmds = calls.slice(mark).map((call) => call.cmd);
+		expect(cmds.lastIndexOf('weather_invalidate')).toBeGreaterThan(cmds.indexOf('weather_store'));
+	});
 });
