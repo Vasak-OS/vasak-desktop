@@ -322,7 +322,10 @@ describe('las unidades del clima', () => {
 		// Lo viejo (77) nunca se publicó: ni guardado ni a la vista.
 		expect(run.filter((call) => call.cmd === 'weather_store')).toEqual([]);
 		expect(weather.current.value?.temperature_2m).toBe(before);
-		// Y el turno quedó suelto para que otro intente.
-		expect(run.map((call) => call.cmd)).toContain('weather_release');
+		// Y el turno del REINTENTO quedó suelto para que otro intente: hay un
+		// `weather_release` después del último reclamo (el del pedido original
+		// descartado ocurre antes y no alcanza).
+		const cmds = run.map((call) => call.cmd);
+		expect(cmds.lastIndexOf('weather_release')).toBeGreaterThan(cmds.lastIndexOf('weather_claim'));
 	});
 });
