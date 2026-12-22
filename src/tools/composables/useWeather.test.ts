@@ -9,6 +9,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { forecastUrl } from '@/tools/forecast-url';
+import type { WeatherUnits } from '@/tools/weather-units';
 
 type Handler = (args: Record<string, unknown>) => unknown;
 
@@ -228,12 +229,15 @@ describe('las unidades del clima', () => {
 		expect(requested).toEqual([forecastUrl(place, imperial)]);
 	});
 
-	test('si la unidad cambia con un pedido en vuelo, al terminar vuelve a pedir en la unidad nueva', async () => {
+	/**
+	 * Un pedido en vuelo en la unidad `from` cuando la persona cambia a `to` en
+	 * Ajustes. El cache de Rust se modela como en producción: el reclamo sólo entra
+	 * si está vencido, `weather_store` lo deja fresco y `weather_invalidate` lo vence.
+	 * `retry` es lo que contesta el servicio al segundo pedido.
+	 */
+	async function unitChangeInFlight(from: WeatherUnits, to: WeatherUnits, retry: () => Response) {
 		const configChanged = () => Promise.all((listeners['config-changed'] ?? []).map((l) => l({})));
-		// Parte de la unidad imperial (la del test anterior) y se cuelga el primer pedido.
-		setUnits(imperial);
-		// La frescura del cache de Rust: el reclamo sólo entra si está vencido,
-		// `weather_store` lo deja fresco y `weather_invalidate` lo vuelve a vencer.
+		setUnits(from);
 		let fresh = false;
 		handlers.weather_claim = () => !fresh;
 		handlers.weather_store = () => {
@@ -251,7 +255,7 @@ describe('las unidades del clima', () => {
 		});
 		let first = true;
 		respond = async () => {
-			if (!first) return new Response(JSON.stringify(saved));
+			if (!first) return retry();
 			first = false;
 			return hung;
 		};
@@ -260,23 +264,65 @@ describe('las unidades del clima', () => {
 
 		const inFlight = weather.refresh();
 		await settle();
-		expect(requested).toEqual([forecastUrl(place, imperial)]);
+		expect(requested).toEqual([forecastUrl(place, from)]);
 
-		// Con el pedido colgado, la persona vuelve a métrico en Ajustes.
-		handlers[readConfig] = () =>
-			JSON.stringify({ weather: { temperature: 'celsius', wind_speed: 'kmh' } });
+		// Con el pedido colgado, la persona cambia la unidad en Ajustes.
+		setUnits(to);
 		await configChanged();
 		await settle();
 		expect(requested).toHaveLength(1);
 
-		// El pedido viejo termina en la unidad vieja...
-		finish(new Response(JSON.stringify(saved)));
+		// El pedido viejo termina, en la unidad vieja.
+		finish(new Response(JSON.stringify(staleForecast)));
 		await inFlight;
 		await settle();
 
-		// ...y no deja el cache fresco en °F: se vence y se vuelve a pedir en la nueva.
-		expect(requested).toEqual([forecastUrl(place, imperial), forecastUrl(place)]);
-		const cmds = calls.slice(mark).map((call) => call.cmd);
-		expect(cmds.lastIndexOf('weather_invalidate')).toBeGreaterThan(cmds.indexOf('weather_store'));
+		return calls.slice(mark);
+	}
+
+	const staleForecast = { ...saved, current: { temperature_2m: 77, is_day: 1, weather_code: 0 } };
+	const newForecast = { ...saved, current: { temperature_2m: 25, is_day: 1, weather_code: 0 } };
+	const metric = { temperature: 'celsius', wind_speed: 'kmh' } as const;
+
+	test('si la unidad cambia con un pedido en vuelo, no publica el viejo y vuelve a pedir en la nueva', async () => {
+		const run = await unitChangeInFlight(
+			imperial,
+			metric,
+			() => new Response(JSON.stringify(newForecast))
+		);
+
+		// Se piden los dos: el viejo y el reintento en la unidad nueva.
+		expect(requested).toEqual([forecastUrl(place, imperial), forecastUrl(place, metric)]);
+
+		// Sólo se guarda y se avisa a las ventanas lo de la unidad nueva.
+		const stores = run.filter((call) => call.cmd === 'weather_store');
+		expect(stores).toHaveLength(1);
+		expect(stores[0]?.args.datos).toEqual(newForecast);
+		expect(weather.current.value?.temperature_2m).toBe(25);
+
+		// El turno del pedido viejo se soltó, y el cache se venció antes de reclamar de nuevo.
+		const cmds = run.map((call) => call.cmd);
+		const release = cmds.indexOf('weather_release');
+		expect(release).toBeGreaterThanOrEqual(0);
+		expect(cmds.lastIndexOf('weather_invalidate')).toBeGreaterThan(release);
+		expect(cmds.lastIndexOf('weather_invalidate')).toBeLessThan(cmds.indexOf('weather_store'));
+	});
+
+	test('si el reintento en la unidad nueva falla, el pronóstico viejo no queda a la vista', async () => {
+		const before = weather.current.value?.temperature_2m;
+		expect(before).toBe(25);
+
+		const run = await unitChangeInFlight(
+			metric,
+			imperial,
+			() => new Response('no', { status: 503 })
+		);
+
+		expect(requested).toEqual([forecastUrl(place, metric), forecastUrl(place, imperial)]);
+		// Lo viejo (77) nunca se publicó: ni guardado ni a la vista.
+		expect(run.filter((call) => call.cmd === 'weather_store')).toEqual([]);
+		expect(weather.current.value?.temperature_2m).toBe(before);
+		// Y el turno quedó suelto para que otro intente.
+		expect(run.map((call) => call.cmd)).toContain('weather_release');
 	});
 });
