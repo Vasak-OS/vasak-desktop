@@ -58,7 +58,9 @@ beforeAll(async () => {
 				if (cmd === 'plugin:event|listen') {
 					const name = String(args.event);
 					const callback = callbacks.get(args.handler as number);
-					if (callback) (listeners[name] ??= []).push(callback);
+					if (callback) {
+						listeners[name] = [...(listeners[name] ?? []), callback];
+					}
 				}
 				return handlers[cmd]?.(args) ?? null;
 			},
