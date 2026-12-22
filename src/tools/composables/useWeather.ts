@@ -171,9 +171,18 @@ async function refresh() {
 		const place = await guessPlace();
 		const forecast = await fetchForecast(place, units);
 
-		data.value = forecast;
-		failed.value = false;
-		await weatherStore(forecast, place);
+		if (unitChangeWhileLoading) {
+			// La unidad cambió mientras se pedía: este pronóstico salió en la
+			// anterior. No se publica —ni local ni por `weather-updated`— porque
+			// sería un parpadeo y, si el reintento fallara, quedaría a la vista en
+			// todas las ventanas. Se suelta el turno para que el reintento del
+			// cierre pueda reclamar y pedir ya en la unidad nueva.
+			await weatherRelease().catch(() => {});
+		} else {
+			data.value = forecast;
+			failed.value = false;
+			await weatherStore(forecast, place);
+		}
 	} catch (error) {
 		// Estar sin red es lo normal acá, no una excepción para gritar.
 		if (!data.value) failed.value = true;
@@ -183,9 +192,9 @@ async function refresh() {
 		loading.value = false;
 	}
 
-	// La unidad cambió mientras se pedía: lo guardado quedó en la anterior, así
-	// que se vence y se vuelve a pedir, ahora con `loading` en falso. `guardar`
-	// ya soltó el turno, por lo que este reclamo lo toma sin pelear con nadie.
+	// La unidad cambió mientras se pedía: el pedido en vuelo no se publicó y ya
+	// soltó el turno (ver arriba). Se vence lo que hubiera en cache y se vuelve a
+	// pedir, ahora con `loading` en falso y en la unidad nueva.
 	if (unitChangeWhileLoading) {
 		unitChangeWhileLoading = false;
 		await weatherInvalidate().catch(() => {});
