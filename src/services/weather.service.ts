@@ -27,3 +27,13 @@ export const weatherStore = (datos: any, lugar?: WeatherPlace | null): Promise<v
 
 /** Devuelve el turno cuando el pedido falló, sin esperar a que caduque. */
 export const weatherRelease = (): Promise<void> => invoke('weather_release');
+
+/**
+ * Vence lo guardado para que alguna ventana lo vuelva a pedir ya mismo.
+ *
+ * Se usa al cambiar la unidad en Ajustes: el pronóstico en cache está en la
+ * unidad anterior y todavía es fresco, así que nadie lo pediría hasta que
+ * caduque. Esto lo marca vencido —sin tocar el turno en curso—, y el próximo
+ * `weather_claim` se lo da a una sola ventana, que lo pide con la unidad nueva.
+ */
+export const weatherInvalidate = (): Promise<void> => invoke('weather_invalidate');

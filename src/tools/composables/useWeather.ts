@@ -1,16 +1,24 @@
 import { listen } from '@tauri-apps/api/event';
+import { readConfig } from '@vasakgroup/plugin-config-manager';
 import { computed, onUnmounted, ref } from 'vue';
 import {
 	type WeatherPlace,
 	type WeatherSnapshot,
 	weatherCached,
 	weatherClaim,
+	weatherInvalidate,
 	weatherPlace,
 	weatherRelease,
 	weatherStore,
 } from '@/services/weather.service';
 import { createVisibilityListener } from '@/tools/composables/visibility-listener';
 import { forecastUrl } from '@/tools/forecast-url';
+import {
+	METRIC_UNITS,
+	readWeatherUnits,
+	sameWeatherUnits,
+	type WeatherUnits,
+} from '@/tools/weather-units';
 
 /**
  * El clima de todo el escritorio, pedido una sola vez.
@@ -28,6 +36,27 @@ import { forecastUrl } from '@/tools/forecast-url';
 const data = ref<any>(null);
 const failed = ref(false);
 const loading = ref(false);
+
+/**
+ * Las unidades con las que se pidió el pronóstico la última vez.
+ *
+ * Sirve para decidir si un `config-changed` tocó el clima: sólo si la unidad de
+ * temperatura o de viento cambió hay que vencer lo guardado y volver a pedir. Un
+ * cambio de tema o de fuente no dispara un pedido a la red. Arranca en métrico y
+ * se pone al día en `start`, para que una ventana que sólo lee el cache también
+ * reaccione a un cambio posterior.
+ */
+let lastUnits: WeatherUnits = METRIC_UNITS;
+
+/** Las unidades elegidas, o las métricas si no se pudo leer la configuración. */
+async function currentUnits(): Promise<WeatherUnits> {
+	try {
+		return readWeatherUnits(await readConfig());
+	} catch (error) {
+		console.warn('[clima] No se pudo leer la unidad; se usa métrico:', error);
+		return METRIC_UNITS;
+	}
+}
 
 /**
  * Cuánto se espera a cada pedido.
@@ -99,8 +128,8 @@ async function guessPlace(): Promise<WeatherPlace> {
 	return { lat: place.latitude, lon: place.longitude };
 }
 
-async function fetchForecast(place: WeatherPlace) {
-	const response = await fetch(forecastUrl(place), {
+async function fetchForecast(place: WeatherPlace, units: WeatherUnits) {
+	const response = await fetch(forecastUrl(place, units), {
 		signal: AbortSignal.timeout(REQUEST_TIMEOUT),
 	});
 
@@ -128,8 +157,10 @@ async function refresh() {
 	loading.value = true;
 
 	try {
+		const units = await currentUnits();
+		lastUnits = units;
 		const place = await guessPlace();
-		const forecast = await fetchForecast(place);
+		const forecast = await fetchForecast(place, units);
 
 		data.value = forecast;
 		failed.value = false;
@@ -163,6 +194,33 @@ async function start() {
 		data.value = event.payload.datos;
 		failed.value = false;
 	}).catch((error) => console.error('[clima] No se pudo escuchar las actualizaciones:', error));
+
+	// La unidad al arrancar: la base contra la que se compara un cambio
+	// posterior. Así esta ventana reacciona aunque sólo haya leído el cache.
+	currentUnits()
+		.then((units) => {
+			lastUnits = units;
+		})
+		.catch(() => {});
+
+	// Al cambiar la unidad en Ajustes, el pronóstico en cache quedó en la unidad
+	// anterior: se lo vence y se vuelve a pedir en la nueva. Un `config-changed`
+	// de otra cosa —tema, fuente— no toca la red. La coordinación la hace el
+	// turno de Rust: `weather_invalidate` no lo suelta, así que una sola ventana
+	// sale a pedir y el resto recibe el resultado por `weather-updated`.
+	listen('config-changed', async () => {
+		const units = await currentUnits();
+		if (sameWeatherUnits(units, lastUnits)) return;
+		lastUnits = units;
+		try {
+			await weatherInvalidate();
+		} catch (error) {
+			console.warn('[clima] No se pudo vencer el cache tras cambiar la unidad:', error);
+		}
+		void refresh();
+	}).catch((error) =>
+		console.error('[clima] No se pudo escuchar los cambios de configuración:', error)
+	);
 
 	void refresh();
 }

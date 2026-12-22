@@ -66,6 +66,19 @@ impl Estado {
         true
     }
 
+    /// Marca lo guardado como vencido, sin tocar el turno en curso.
+    ///
+    /// Es lo que corre al cambiar la unidad del clima: el pronóstico está en la
+    /// unidad anterior y todavía es fresco, así que nadie lo pediría. Esto lo
+    /// vence —`traido` a `None`— para que el próximo [`Estado::reclamar`] se lo
+    /// dé a una ventana, que lo pide con la unidad nueva. **No** limpia
+    /// `reclamado`: si alguien ya está pidiendo, que termine; vencer sin más no
+    /// puede largar un segundo pedido en paralelo.
+    fn vencer(&mut self) {
+        self.datos = None;
+        self.traido = None;
+    }
+
     fn guardar(&mut self, datos: Value, lugar: Option<Value>, ahora: Instant) {
         self.datos = Some(datos);
         self.traido = Some(ahora);
@@ -156,6 +169,12 @@ pub fn weather_store(
 #[tauri::command]
 pub fn weather_release(cache: State<'_, WeatherCache>) {
     abrir(&cache).reclamado = None;
+}
+
+/// Vence lo guardado para que se vuelva a pedir ya: se usa al cambiar la unidad.
+#[tauri::command]
+pub fn weather_invalidate(cache: State<'_, WeatherCache>) {
+    abrir(&cache).vencer();
 }
 
 #[cfg(test)]
