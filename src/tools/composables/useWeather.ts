@@ -48,6 +48,15 @@ const loading = ref(false);
  */
 let lastUnits: WeatherUnits = METRIC_UNITS;
 
+/**
+ * Un cambio de unidad que llegó mientras había un pedido en vuelo. Ese pedido
+ * sale con la unidad anterior y, al guardarse, deja el cache «fresco» en esa
+ * unidad: nadie lo volvería a pedir hasta que expire (diez minutos). Se marca
+ * acá para que, apenas termine, se venza lo guardado y se vuelva a pedir con la
+ * unidad nueva (ver el cierre de `refresh`).
+ */
+let unitChangeWhileLoading = false;
+
 /** Las unidades elegidas, o las métricas si no se pudo leer la configuración. */
 async function currentUnits(): Promise<WeatherUnits> {
 	try {
@@ -173,6 +182,15 @@ async function refresh() {
 	} finally {
 		loading.value = false;
 	}
+
+	// La unidad cambió mientras se pedía: lo guardado quedó en la anterior, así
+	// que se vence y se vuelve a pedir, ahora con `loading` en falso. `guardar`
+	// ya soltó el turno, por lo que este reclamo lo toma sin pelear con nadie.
+	if (unitChangeWhileLoading) {
+		unitChangeWhileLoading = false;
+		await weatherInvalidate().catch(() => {});
+		void refresh();
+	}
 }
 
 async function start() {
@@ -212,6 +230,9 @@ async function start() {
 		const units = await currentUnits();
 		if (sameWeatherUnits(units, lastUnits)) return;
 		lastUnits = units;
+		// Si justo hay un pedido en vuelo, sale con la unidad anterior: se marca
+		// para vencer y volver a pedir cuando termine (ver el cierre de `refresh`).
+		if (loading.value) unitChangeWhileLoading = true;
 		try {
 			await weatherInvalidate();
 		} catch (error) {
