@@ -232,7 +232,18 @@ describe('las unidades del clima', () => {
 		const configChanged = () => Promise.all((listeners['config-changed'] ?? []).map((l) => l({})));
 		// Parte de la unidad imperial (la del test anterior) y se cuelga el primer pedido.
 		setUnits(imperial);
-		handlers.weather_claim = () => true;
+		// La frescura del cache de Rust: el reclamo sólo entra si está vencido,
+		// `weather_store` lo deja fresco y `weather_invalidate` lo vuelve a vencer.
+		let fresh = false;
+		handlers.weather_claim = () => !fresh;
+		handlers.weather_store = () => {
+			fresh = true;
+			return null;
+		};
+		handlers.weather_invalidate = () => {
+			fresh = false;
+			return null;
+		};
 		handlers.weather_place = () => place;
 		let finish: (response: Response) => void = () => {};
 		const hung = new Promise<Response>((done) => {
