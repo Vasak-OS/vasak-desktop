@@ -36,3 +36,43 @@ describe('el pedido del pronóstico', () => {
 		expect(FORECAST_FIELDS.hourly).toContain('precipitation_probability');
 	});
 });
+
+/**
+ * Las unidades elegidas en Ajustes (vasak-desktop#340) viajan en el pedido: es
+ * Open-Meteo quien devuelve el pronóstico ya en °C/°F y km/h / mph.
+ */
+describe('las unidades en el pedido del pronóstico', () => {
+	const place = { lat: -34.6, lon: -58.38 };
+
+	test('por omisión pide el sistema métrico', () => {
+		const query = new URL(forecastUrl(place)).searchParams;
+		expect(query.get('temperature_unit')).toBe('celsius');
+		expect(query.get('wind_speed_unit')).toBe('kmh');
+	});
+
+	test('con fahrenheit y mph, pide esas unidades', () => {
+		const query = new URL(
+			forecastUrl(place, { temperature: 'fahrenheit', wind_speed: 'mph' })
+		).searchParams;
+		expect(query.get('temperature_unit')).toBe('fahrenheit');
+		expect(query.get('wind_speed_unit')).toBe('mph');
+	});
+
+	test('cada unidad se pide por separado', () => {
+		const mixed = new URL(
+			forecastUrl(place, { temperature: 'fahrenheit', wind_speed: 'kmh' })
+		).searchParams;
+		expect(mixed.get('temperature_unit')).toBe('fahrenheit');
+		expect(mixed.get('wind_speed_unit')).toBe('kmh');
+	});
+
+	test('el resto del pedido no cambia con las unidades', () => {
+		const metric = new URL(forecastUrl(place)).searchParams;
+		const imperial = new URL(
+			forecastUrl(place, { temperature: 'fahrenheit', wind_speed: 'mph' })
+		).searchParams;
+		for (const key of ['latitude', 'longitude', 'current', 'hourly', 'daily', 'timezone']) {
+			expect(imperial.get(key)).toBe(metric.get(key));
+		}
+	});
+});

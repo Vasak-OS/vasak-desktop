@@ -15,6 +15,10 @@ type Handler = (args: Record<string, unknown>) => unknown;
 const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
 const handlers: Record<string, Handler> = {};
 const requested: string[] = [];
+/** Los escuchas de eventos que el módulo registró, por nombre de evento. */
+const listeners: Record<string, Array<(event: { payload?: unknown }) => unknown>> = {};
+const callbacks = new Map<number, (event: { payload?: unknown }) => unknown>();
+let nextCallback = 1;
 let respond: (url: string) => Promise<Response> = async () => new Response('{}');
 
 const saved = {
@@ -44,9 +48,18 @@ const previousWindow = (globalThis as any).window;
 beforeAll(async () => {
 	(globalThis as any).window = {
 		__TAURI_INTERNALS__: {
-			transformCallback: () => 1,
+			transformCallback: (callback: (event: { payload?: unknown }) => unknown) => {
+				const id = nextCallback++;
+				callbacks.set(id, callback);
+				return id;
+			},
 			invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
 				calls.push({ cmd, args });
+				if (cmd === 'plugin:event|listen') {
+					const name = String(args.event);
+					const callback = callbacks.get(args.handler as number);
+					if (callback) (listeners[name] ??= []).push(callback);
+				}
 				return handlers[cmd]?.(args) ?? null;
 			},
 		},
@@ -137,5 +150,79 @@ describe('el clima compartido', () => {
 		await weather.refresh();
 
 		expect(requested).toEqual([]);
+	});
+});
+
+/**
+ * Las unidades de vasak-desktop#340: se leen de `vasak.conf` por el
+ * config-manager y se le piden a Open-Meteo.
+ */
+describe('las unidades del clima', () => {
+	const place = { lat: -34.6, lon: -58.38 };
+	const imperial = { temperature: 'fahrenheit', wind_speed: 'mph' } as const;
+	const readConfig = 'plugin:config-manager|read_config';
+
+	const setUnits = (weather: Record<string, unknown>) => {
+		handlers[readConfig] = () => JSON.stringify({ weather });
+	};
+
+	test('pide el pronóstico en la unidad configurada', async () => {
+		setUnits(imperial);
+		handlers.weather_claim = () => true;
+		handlers.weather_place = () => place;
+		respond = async () => new Response(JSON.stringify(saved));
+		requested.length = 0;
+		await weather.refresh();
+
+		expect(requested).toEqual([forecastUrl(place, imperial)]);
+		const query = new URL(requested[0] as string).searchParams;
+		expect(query.get('temperature_unit')).toBe('fahrenheit');
+		expect(query.get('wind_speed_unit')).toBe('mph');
+	});
+
+	test('sin la sección en la configuración, pide el sistema métrico', async () => {
+		handlers[readConfig] = () => JSON.stringify({});
+		requested.length = 0;
+
+		await weather.refresh();
+
+		const query = new URL(requested[0] as string).searchParams;
+		expect(query.get('temperature_unit')).toBe('celsius');
+		expect(query.get('wind_speed_unit')).toBe('kmh');
+	});
+
+	test('si no se puede leer la configuración, pide el sistema métrico', async () => {
+		handlers[readConfig] = () => {
+			throw new Error('sin config-manager');
+		};
+		requested.length = 0;
+
+		await weather.refresh();
+
+		expect(requested).toEqual([forecastUrl(place)]);
+	});
+
+	test('al cambiar la unidad vence lo guardado y vuelve a pedir; un cambio ajeno no toca la red', async () => {
+		// Base: la última unidad usada es la métrica (el pedido anterior).
+		const configChanged = () => Promise.all((listeners['config-changed'] ?? []).map((l) => l({})));
+		expect(listeners['config-changed']?.length).toBeGreaterThan(0);
+
+		// Un cambio de tema: la unidad sigue igual, no hay invalidación ni pedido.
+		handlers[readConfig] = () => JSON.stringify({ ui: { theme: 'dark' } });
+		requested.length = 0;
+		const before = calls.length;
+		await configChanged();
+		await settle();
+		expect(requested).toEqual([]);
+		expect(calls.slice(before).map((call) => call.cmd)).not.toContain('weather_invalidate');
+
+		// Un cambio de unidad: se vence el cache y se pide en la unidad nueva.
+		setUnits(imperial);
+		handlers.weather_claim = () => true;
+		const mark = calls.length;
+		await configChanged();
+		await settle();
+		expect(calls.slice(mark).map((call) => call.cmd)).toContain('weather_invalidate');
+		expect(requested).toEqual([forecastUrl(place, imperial)]);
 	});
 });

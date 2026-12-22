@@ -276,4 +276,55 @@ mod tests {
         estado.guardar(json!({}), None, ahora);
         assert!(estado.reclamado.is_none());
     }
+
+    #[test]
+    fn vencer_hace_que_lo_fresco_se_vuelva_a_pedir() {
+        let mut estado = Estado::default();
+        estado.guardar(json!({"current": {}}), None, hace(60));
+        assert!(
+            !estado.reclamar(Instant::now()),
+            "de partida está fresco y nadie lo pide"
+        );
+
+        estado.vencer();
+
+        assert!(estado.vencido(Instant::now()));
+        assert!(
+            estado.reclamar(Instant::now()),
+            "lo vencido por un cambio de unidad se vuelve a pedir"
+        );
+    }
+
+    #[test]
+    fn vencer_no_limpia_el_pedido_en_vuelo() {
+        let mut estado = Estado::default();
+        let ahora = Instant::now();
+        assert!(estado.reclamar(ahora));
+
+        estado.vencer();
+
+        assert!(
+            estado.reclamado.is_some(),
+            "el pedido en curso tiene que seguir"
+        );
+        assert!(
+            !estado.reclamar(Instant::now()),
+            "vencer no puede largar un segundo pedido en paralelo"
+        );
+    }
+
+    #[test]
+    fn vencer_descarta_los_datos_en_la_unidad_vieja_pero_no_el_lugar() {
+        let mut estado = Estado::default();
+        estado.guardar(
+            json!({"current": {}}),
+            Some(json!({"lat": 1, "lon": 2})),
+            Instant::now(),
+        );
+
+        estado.vencer();
+
+        assert!(estado.foto(Instant::now()).is_none());
+        assert_eq!(estado.lugar, Some(json!({"lat": 1, "lon": 2})));
+    }
 }
