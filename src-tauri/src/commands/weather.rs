@@ -66,6 +66,19 @@ impl Estado {
         true
     }
 
+    /// Marca lo guardado como vencido, sin tocar el turno en curso.
+    ///
+    /// Es lo que corre al cambiar la unidad del clima: el pronóstico está en la
+    /// unidad anterior y todavía es fresco, así que nadie lo pediría. Esto lo
+    /// vence —`traido` a `None`— para que el próximo [`Estado::reclamar`] se lo
+    /// dé a una ventana, que lo pide con la unidad nueva. **No** limpia
+    /// `reclamado`: si alguien ya está pidiendo, que termine; vencer sin más no
+    /// puede largar un segundo pedido en paralelo.
+    fn vencer(&mut self) {
+        self.datos = None;
+        self.traido = None;
+    }
+
     fn guardar(&mut self, datos: Value, lugar: Option<Value>, ahora: Instant) {
         self.datos = Some(datos);
         self.traido = Some(ahora);
@@ -145,7 +158,8 @@ pub fn weather_store(
     // Fuera del candado: emitir despierta a las otras ventanas, y ninguna
     // debería quedarse esperando este mutex para contestar.
     if let Some(foto) = foto {
-        app.emit("weather-updated", foto).map_err(|e| e.to_string())?;
+        app.emit("weather-updated", foto)
+            .map_err(|e| e.to_string())?;
     }
 
     Ok(())
@@ -156,6 +170,12 @@ pub fn weather_store(
 #[tauri::command]
 pub fn weather_release(cache: State<'_, WeatherCache>) {
     abrir(&cache).reclamado = None;
+}
+
+/// Vence lo guardado para que se vuelva a pedir ya: se usa al cambiar la unidad.
+#[tauri::command]
+pub fn weather_invalidate(cache: State<'_, WeatherCache>) {
+    abrir(&cache).vencer();
 }
 
 #[cfg(test)]
@@ -239,7 +259,11 @@ mod tests {
         estado.guardar(json!({"current": {"temperature_2m": 20}}), None, hace(120));
 
         let foto = estado.foto(Instant::now()).expect("hay datos guardados");
-        assert!((119..=121).contains(&foto.edad_segundos), "{}", foto.edad_segundos);
+        assert!(
+            (119..=121).contains(&foto.edad_segundos),
+            "{}",
+            foto.edad_segundos
+        );
         assert!(!foto.vencido);
     }
 
@@ -256,5 +280,56 @@ mod tests {
         assert!(estado.reclamar(ahora));
         estado.guardar(json!({}), None, ahora);
         assert!(estado.reclamado.is_none());
+    }
+
+    #[test]
+    fn vencer_hace_que_lo_fresco_se_vuelva_a_pedir() {
+        let mut estado = Estado::default();
+        estado.guardar(json!({"current": {}}), None, hace(60));
+        assert!(
+            !estado.reclamar(Instant::now()),
+            "de partida está fresco y nadie lo pide"
+        );
+
+        estado.vencer();
+
+        assert!(estado.vencido(Instant::now()));
+        assert!(
+            estado.reclamar(Instant::now()),
+            "lo vencido por un cambio de unidad se vuelve a pedir"
+        );
+    }
+
+    #[test]
+    fn vencer_no_limpia_el_pedido_en_vuelo() {
+        let mut estado = Estado::default();
+        let ahora = Instant::now();
+        assert!(estado.reclamar(ahora));
+
+        estado.vencer();
+
+        assert!(
+            estado.reclamado.is_some(),
+            "el pedido en curso tiene que seguir"
+        );
+        assert!(
+            !estado.reclamar(Instant::now()),
+            "vencer no puede largar un segundo pedido en paralelo"
+        );
+    }
+
+    #[test]
+    fn vencer_descarta_los_datos_en_la_unidad_vieja_pero_no_el_lugar() {
+        let mut estado = Estado::default();
+        estado.guardar(
+            json!({"current": {}}),
+            Some(json!({"lat": 1, "lon": 2})),
+            Instant::now(),
+        );
+
+        estado.vencer();
+
+        assert!(estado.foto(Instant::now()).is_none());
+        assert_eq!(estado.lugar, Some(json!({"lat": 1, "lon": 2})));
     }
 }

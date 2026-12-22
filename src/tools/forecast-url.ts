@@ -1,4 +1,5 @@
 import type { WeatherPlace } from '@/services/weather.service';
+import { METRIC_UNITS, type WeatherUnits } from '@/tools/weather-units';
 
 /**
  * Lo que se le pide a Open-Meteo, en un solo pedido.
@@ -38,14 +39,25 @@ export const FORECAST_FIELDS = {
 	],
 } as const;
 
-/** La dirección del pronóstico para un lugar. */
-export function forecastUrl(place: WeatherPlace): string {
+/**
+ * La dirección del pronóstico para un lugar, en las unidades elegidas.
+ *
+ * `units` son las de la sección `weather` de `vasak.conf` (ver `weather-units.ts`),
+ * y su vocabulario es el que entiende Open-Meteo: así el servicio devuelve los
+ * valores —y su `*_units`— ya en °C/°F y km/h / mph, y el escritorio los muestra
+ * sin convertir. Sin `units`, el sistema métrico: la dirección queda idéntica a
+ * la de antes de que la unidad fuera configurable (Open-Meteo ya daba métrico
+ * por omisión), así que el cache compartido no depende de quién la arme.
+ */
+export function forecastUrl(place: WeatherPlace, units: WeatherUnits = METRIC_UNITS): string {
 	const query = [
 		`latitude=${place.lat}`,
 		`longitude=${place.lon}`,
 		`current=${FORECAST_FIELDS.current.join(',')}`,
 		`hourly=${FORECAST_FIELDS.hourly.join(',')}`,
 		`daily=${FORECAST_FIELDS.daily.join(',')}`,
+		`temperature_unit=${units.temperature}`,
+		`wind_speed_unit=${units.wind_speed}`,
 		'timezone=auto',
 	];
 	return `https://api.open-meteo.com/v1/forecast?${query.join('&')}`;

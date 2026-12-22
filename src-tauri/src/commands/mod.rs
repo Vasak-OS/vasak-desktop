@@ -87,6 +87,7 @@ pub use wallpaper_picker::{
     hide_wallpaper_picker, prepare_wallpaper, toggle_wallpaper_picker, wallpaper_catalog,
 };
 pub use weather::{
-    weather_cached, weather_claim, weather_place, weather_release, weather_store, WeatherCache,
+    weather_cached, weather_claim, weather_invalidate, weather_place, weather_release,
+    weather_store, WeatherCache,
 };
 pub use window_manager::{get_windows, present_window, toggle_window};

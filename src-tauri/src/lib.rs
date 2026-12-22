@@ -110,7 +110,8 @@ use commands::{
     toggle_control_center, toggle_menu, toggle_microphone_mute, toggle_session_popup,
     toggle_wallpaper_picker, toggle_window, tray_item_activate, tray_item_secondary_activate,
     tray_menu_item_click, tray_popup_click, unblock_radios, wallpaper_catalog, wallpaper_pixels,
-    weather_cached, weather_claim, weather_place, weather_release, weather_store, WeatherCache,
+    weather_cached, weather_claim, weather_invalidate, weather_place, weather_release,
+    weather_store, WeatherCache,
 };
 use connect::{
     connect_launch_app, connect_list_apps, connect_list_cameras, connect_list_devices,
@@ -232,6 +233,7 @@ pub fn run() {
             system_stats::system_stats,
             weather_cached,
             weather_claim,
+            weather_invalidate,
             weather_place,
             weather_release,
             weather_store,
