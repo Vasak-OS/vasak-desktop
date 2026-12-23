@@ -46,6 +46,10 @@ views:
       color: Color
       code: Code
       text: Text
+    groups:
+      today: Today
+      yesterday: Yesterday
+      before: Earlier
   privacyApplet:
     title: Camera, microphone and screen
     subtitle: What is using each one right now.

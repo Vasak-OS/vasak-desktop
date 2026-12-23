@@ -35,11 +35,18 @@ pub const TEXT_MIMES: [&str; 4] = [
     "STRING",
 ];
 
-/// Una entrada del historial: el texto y un id estable mientras viva.
+/// Una entrada del historial: el texto, un id estable mientras viva y cuándo
+/// entró al portapapeles.
+///
+/// `created` es el instante —milisegundos desde la época— en que la entrada se
+/// guardó o volvió a copiarse. Como el anillo siempre pone al frente lo que
+/// acaba de entrar (ver [`insert`]), la lista queda ordenada por `created`
+/// descendente, y la vista la agrupa por día (vasak-desktop#349).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Entry {
     pub id: u64,
     pub text: String,
+    pub created: u64,
 }
 
 /// Si la oferta hay que descartarla entera **antes** de guardarla.
@@ -75,16 +82,25 @@ pub fn decode_clipboard(bytes: Vec<u8>, max: u64) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// Mete `text` al frente del anillo, deduplicando y acotando a `cap`.
+/// Mete `text` al frente del anillo, deduplicando y acotando a `cap`. `now` es
+/// el instante (ms desde la época) con que se fecha la entrada.
 ///
 /// - Vacío: nada.
 /// - Ya es la cabeza: nada (así el vigía no reacciona a nuestra propia
 ///   selección cuando se elige una entrada; ya quedó arriba).
-/// - Ya estaba más abajo: se mueve al frente conservando su id.
-/// - Nuevo: id nuevo, al frente, y se recorta la cola.
+/// - Ya estaba más abajo: se mueve al frente conservando su id y se re-fecha con
+///   `now` —re-copiar es un uso fresco—, así el anillo queda ordenado por
+///   `created` descendente y los grupos por día de la vista salen contiguos.
+/// - Nuevo: id nuevo, fechado con `now`, al frente, y se recorta la cola.
 ///
 /// Devuelve si el anillo cambió.
-pub fn insert(ring: &mut VecDeque<Entry>, text: String, cap: usize, next_id: &mut u64) -> bool {
+pub fn insert(
+    ring: &mut VecDeque<Entry>,
+    text: String,
+    cap: usize,
+    next_id: &mut u64,
+    now: u64,
+) -> bool {
     if text.is_empty() {
         return false;
     }
@@ -92,14 +108,19 @@ pub fn insert(ring: &mut VecDeque<Entry>, text: String, cap: usize, next_id: &mu
         if position == 0 {
             return false;
         }
-        let entry = ring
+        let mut entry = ring
             .remove(position)
             .expect("la posición acaba de encontrarse");
+        entry.created = now;
         ring.push_front(entry);
         return true;
     }
     *next_id += 1;
-    ring.push_front(Entry { id: *next_id, text });
+    ring.push_front(Entry {
+        id: *next_id,
+        text,
+        created: now,
+    });
     while ring.len() > cap {
         ring.pop_back();
     }
@@ -128,11 +149,22 @@ fn lock() -> std::sync::MutexGuard<'static, Store> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// El instante actual en milisegundos desde la época, para fechar una entrada.
+/// Con el reloj puesto antes de la época cuenta como 0; el agrupado de la vista
+/// degrada una fecha así a «Antes» sin romper.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// Guarda `text` al frente del historial (dedup + tope). Lo llama el vigía.
 pub fn remember(text: String) {
+    let now = now_ms();
     let mut guard = lock();
     let store = &mut *guard;
-    insert(&mut store.ring, text, CAPACITY, &mut store.next_id);
+    insert(&mut store.ring, text, CAPACITY, &mut store.next_id, now);
 }
 
 /// Una copia del historial, de la más reciente a la más vieja.
@@ -210,12 +242,12 @@ mod tests {
     fn insertar_deduplica_moviendo_al_frente_y_conserva_el_id() {
         let mut ring = VecDeque::new();
         let mut id = 0;
-        assert!(insert(&mut ring, "uno".into(), 25, &mut id));
-        assert!(insert(&mut ring, "dos".into(), 25, &mut id));
+        assert!(insert(&mut ring, "uno".into(), 25, &mut id, 0));
+        assert!(insert(&mut ring, "dos".into(), 25, &mut id, 0));
         let id_de_uno = ring.iter().find(|e| e.text == "uno").unwrap().id;
 
         // «uno» otra vez: sube al frente con su id, sin crear otra entrada.
-        assert!(insert(&mut ring, "uno".into(), 25, &mut id));
+        assert!(insert(&mut ring, "uno".into(), 25, &mut id, 0));
         assert_eq!(ring.len(), 2);
         assert_eq!(ring.front().unwrap().text, "uno");
         assert_eq!(ring.front().unwrap().id, id_de_uno);
@@ -225,10 +257,10 @@ mod tests {
     fn insertar_lo_que_ya_es_cabeza_no_cambia_nada() {
         let mut ring = VecDeque::new();
         let mut id = 0;
-        insert(&mut ring, "cabeza".into(), 25, &mut id);
+        insert(&mut ring, "cabeza".into(), 25, &mut id, 0);
         // Es lo que pasa cuando se elige una entrada: el vigía ve nuestra propia
         // selección y no tiene que hacer nada.
-        assert!(!insert(&mut ring, "cabeza".into(), 25, &mut id));
+        assert!(!insert(&mut ring, "cabeza".into(), 25, &mut id, 0));
         assert_eq!(ring.len(), 1);
     }
 
@@ -236,7 +268,7 @@ mod tests {
     fn insertar_vacio_no_guarda_nada() {
         let mut ring = VecDeque::new();
         let mut id = 0;
-        assert!(!insert(&mut ring, String::new(), 25, &mut id));
+        assert!(!insert(&mut ring, String::new(), 25, &mut id, 0));
         assert!(ring.is_empty());
     }
 
@@ -258,11 +290,59 @@ mod tests {
         let mut ring = VecDeque::new();
         let mut id = 0;
         for n in 0..30 {
-            insert(&mut ring, format!("texto {n}"), CAPACITY, &mut id);
+            insert(&mut ring, format!("texto {n}"), CAPACITY, &mut id, 0);
         }
         assert_eq!(ring.len(), CAPACITY);
         // La más nueva arriba, la vieja descartada.
         assert_eq!(ring.front().unwrap().text, "texto 29");
         assert!(!ring.iter().any(|e| e.text == "texto 0"));
+    }
+
+    #[test]
+    fn una_entrada_nueva_se_fecha_con_el_instante_dado() {
+        let mut ring = VecDeque::new();
+        let mut id = 0;
+        insert(&mut ring, "uno".into(), 25, &mut id, 1_000);
+        insert(&mut ring, "dos".into(), 25, &mut id, 2_500);
+        assert_eq!(ring.front().unwrap().created, 2_500);
+        assert_eq!(ring.back().unwrap().created, 1_000);
+    }
+
+    #[test]
+    fn re_copiar_lo_de_mas_abajo_lo_sube_re_fechado_y_con_el_mismo_id() {
+        let mut ring = VecDeque::new();
+        let mut id = 0;
+        insert(&mut ring, "uno".into(), 25, &mut id, 1_000);
+        insert(&mut ring, "dos".into(), 25, &mut id, 2_000);
+        let id_de_uno = ring.back().unwrap().id;
+
+        assert!(insert(&mut ring, "uno".into(), 25, &mut id, 9_000));
+        assert_eq!(ring.len(), 2);
+        let frente = ring.front().unwrap();
+        assert_eq!(frente.text, "uno");
+        assert_eq!(frente.id, id_de_uno);
+        assert_eq!(frente.created, 9_000);
+        // La otra no se toca.
+        assert_eq!(ring.back().unwrap().created, 2_000);
+    }
+
+    #[test]
+    fn insertar_lo_que_ya_es_cabeza_no_toca_su_fecha() {
+        let mut ring = VecDeque::new();
+        let mut id = 0;
+        insert(&mut ring, "cabeza".into(), 25, &mut id, 1_000);
+        assert!(!insert(&mut ring, "cabeza".into(), 25, &mut id, 9_000));
+        assert_eq!(ring.front().unwrap().created, 1_000);
+    }
+
+    #[test]
+    fn el_anillo_queda_ordenado_por_fecha_descendente() {
+        let mut ring = VecDeque::new();
+        let mut id = 0;
+        for (texto, ahora) in [("a", 10), ("b", 20), ("c", 30), ("a", 40)] {
+            insert(&mut ring, texto.into(), 25, &mut id, ahora);
+        }
+        let fechas: Vec<u64> = ring.iter().map(|e| e.created).collect();
+        assert_eq!(fechas, vec![40, 30, 20]);
     }
 }

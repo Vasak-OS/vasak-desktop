@@ -46,6 +46,10 @@ views:
       color: Color
       code: Código
       text: Texto
+    groups:
+      today: Hoy
+      yesterday: Ayer
+      before: Antes
   privacyApplet:
     title: Cámara, micrófono y pantalla
     subtitle: Qué está usando cada cosa ahora mismo.
