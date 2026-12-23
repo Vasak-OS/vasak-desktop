@@ -46,6 +46,9 @@ pub fn create_clipboard_window(app: &AppHandle) -> Result<(), Box<dyn std::error
             keyboard: KeyboardMode::OnDemand,
             start_hidden: true,
             dismiss_on_unfocus: true,
+            // Escape lo maneja la página en dos etapas —limpia la búsqueda y recién
+            // vacía cierra— (vasak-desktop#347); perder el foco la sigue cerrando.
+            page_handles_escape: true,
             // Al esconderse —la esconda el panel, la página, Escape o la pérdida
             // de foco— se programa matar su WebKitWebProcess (vasak-desktop#307).
             // Va acá y no en el comando porque el cierre normal es por pérdida de

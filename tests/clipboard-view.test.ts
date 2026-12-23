@@ -67,7 +67,19 @@ beforeAll(async () => {
 	View = await loadComponent(dom.workdir(), 'src/views/ClipboardView.vue', DOUBLES, 'ClipboardView');
 }, 60_000);
 
+// Las vistas montadas, para desmontarlas aunque la prueba falle antes de hacerlo:
+// una vista que queda viva sigue escuchando el teclado del documento (#347) y
+// contagia a las pruebas que vienen después.
+const mounted: Array<{ unmount: () => void }> = [];
+
 afterEach(() => {
+	for (const view of mounted.splice(0)) {
+		try {
+			view.unmount();
+		} catch {
+			// ya desmontada por la propia prueba
+		}
+	}
 	tauriCalls.length = 0;
 	logged.length = 0;
 	shownHandlers.length = 0;
@@ -79,11 +91,15 @@ afterEach(() => {
 
 async function mountView() {
 	const view = mount(View, { attachTo: document.body });
+	mounted.push(view);
 	await settle();
 	return view;
 }
 
 const rows = (view: Awaited<ReturnType<typeof mountView>>) => view.findAll('[data-list] [role="button"]');
+
+/** El texto de la entrada de una fila, sin el número de la copia rápida (#347). */
+const label = (row: { find: (selector: string) => { text: () => string } }) => row.find('[data-kind]').text();
 
 describe('al abrirse pide el historial', () => {
 	test('lo pide al montar', async () => {
@@ -155,7 +171,7 @@ describe('el agrupado por día', () => {
 		expect(groups.map((g) => g.attributes('data-bucket'))).toEqual(['today', 'yesterday', 'before']);
 		expect(groups.every((g) => g.find('h2').exists())).toBe(true);
 		const rowTexts = (bucket: string) =>
-			view.find(`[data-bucket="${bucket}"]`).findAll('[role="button"]').map((r) => r.text());
+			view.find(`[data-bucket="${bucket}"]`).findAll('[role="button"]').map(label);
 		expect(rowTexts('today')).toEqual(['de hoy A', 'de hoy B']);
 		expect(rowTexts('yesterday')).toEqual(['de ayer']);
 		expect(rowTexts('before')).toEqual(['de la semana pasada', 'sin fecha']);
@@ -232,7 +248,7 @@ describe('fijar y borrar una entrada (vasak-desktop#348)', () => {
 
 		expect(view.findAll('[data-group]').map((g) => g.attributes('data-bucket'))).toEqual(['pinned', 'today']);
 		const rowTexts = (bucket: string) =>
-			view.find(`[data-bucket="${bucket}"]`).findAll('[role="button"]').map((r) => r.text());
+			view.find(`[data-bucket="${bucket}"]`).findAll('[role="button"]').map(label);
 		expect(rowTexts('pinned')).toEqual(['primera']);
 		expect(rowTexts('today')).toEqual(['segunda']);
 		view.unmount();
@@ -248,8 +264,8 @@ describe('fijar y borrar una entrada (vasak-desktop#348)', () => {
 		const groups = view.findAll('[data-group]');
 		expect(groups.map((g) => g.attributes('data-bucket'))).toEqual(['pinned', 'today']);
 		expect(groups[0].find('h2').exists()).toBe(true);
-		expect(groups[0].findAll('[role="button"]').map((r) => r.text())).toEqual(['fijada vieja']);
-		expect(groups[1].findAll('[role="button"]').map((r) => r.text())).toEqual(['de hoy']);
+		expect(groups[0].findAll('[role="button"]').map(label)).toEqual(['fijada vieja']);
+		expect(groups[1].findAll('[role="button"]').map(label)).toEqual(['de hoy']);
 		view.unmount();
 	});
 
@@ -281,7 +297,7 @@ describe('fijar y borrar una entrada (vasak-desktop#348)', () => {
 		await settle();
 
 		expect(tauriCalls.find((c) => c.cmd === 'clipboard_set_pinned')?.args).toEqual({ id: 1, pinned: false });
-		expect(rows(view).map((r) => r.text())).toEqual(['de hoy']);
+		expect(rows(view).map(label)).toEqual(['de hoy']);
 		expect(view.text()).not.toContain('fijada vieja');
 		view.unmount();
 	});
@@ -341,7 +357,7 @@ describe('fijar y borrar una entrada (vasak-desktop#348)', () => {
 		expect(call?.args).toEqual({ id: 1 });
 		expect(commands()).not.toContain('clipboard_pick');
 		expect(commands()).not.toContain('hide_clipboard');
-		expect(rows(view).map((r) => r.text())).toEqual(['queda']);
+		expect(rows(view).map(label)).toEqual(['queda']);
 		view.unmount();
 	});
 
@@ -397,6 +413,179 @@ describe('limpiar el historial', () => {
 		expect(commands()).toContain('clipboard_clear');
 		expect(rows(view)).toHaveLength(0);
 		view.unmount();
+	});
+});
+
+describe('el teclado sobre la lista (vasak-desktop#347)', () => {
+	const press = async (init: KeyboardEventInit) => {
+		document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+		await settle();
+	};
+	const picked = () => tauriCalls.filter((c) => c.cmd === 'clipboard_pick').map((c) => c.args);
+	const nums = (view: Awaited<ReturnType<typeof mountView>>) =>
+		rows(view).map((r) => r.find('span[aria-hidden="true"]').text());
+
+	test('ArrowDown y después Enter eligen la segunda visible y cierran', async () => {
+		history = [
+			{ id: 3, text: 'tres' },
+			{ id: 2, text: 'dos' },
+			{ id: 1, text: 'uno' },
+		];
+		const view = await mountView();
+
+		await press({ key: 'ArrowDown' });
+		await press({ key: 'Enter' });
+
+		expect(picked()).toEqual([{ id: 2 }]);
+		expect(commands().filter((cmd) => cmd !== 'clipboard_history')).toEqual(['clipboard_pick', 'hide_clipboard']);
+		view.unmount();
+	});
+
+	test('Enter sin moverse elige la primera', async () => {
+		history = [
+			{ id: 2, text: 'dos' },
+			{ id: 1, text: 'uno' },
+		];
+		const view = await mountView();
+		await press({ key: 'Enter' });
+		expect(picked()).toEqual([{ id: 2 }]);
+		view.unmount();
+	});
+
+	test('la fila resaltada sigue al teclado y da la vuelta', async () => {
+		history = [
+			{ id: 2, text: 'dos' },
+			{ id: 1, text: 'uno' },
+		];
+		const view = await mountView();
+		const selectedIds = () => rows(view).map((r) => r.attributes('aria-selected') ?? r.classes().join(' '));
+		const before = selectedIds();
+		await press({ key: 'ArrowUp' });
+		// Desde la primera, ArrowUp da la vuelta a la última: Enter elige el id 1.
+		expect(selectedIds()).not.toEqual(before);
+		await press({ key: 'Enter' });
+		expect(picked()).toEqual([{ id: 1 }]);
+		view.unmount();
+	});
+
+	test('Alt+1 copia la primera visible contando las fijadas primero', async () => {
+		history = [
+			{ id: 3, text: 'de hoy', created: Date.now() },
+			{ id: 2, text: 'de hoy B', created: Date.now() },
+			{ id: 1, text: 'fijada vieja', created: 1, pinned: true },
+		];
+		const view = await mountView();
+
+		await press({ altKey: true, code: 'Digit1', key: '¡' });
+
+		expect(picked()).toEqual([{ id: 1 }]);
+		expect(commands()).toContain('hide_clipboard');
+		view.unmount();
+	});
+
+	test('Alt+2 copia la segunda visible, la primera del día si hay una sola fijada', async () => {
+		history = [
+			{ id: 3, text: 'de hoy', created: Date.now() },
+			{ id: 1, text: 'fijada vieja', created: 1, pinned: true },
+		];
+		const view = await mountView();
+		await press({ altKey: true, code: 'Digit2', key: '™' });
+		expect(picked()).toEqual([{ id: 3 }]);
+		view.unmount();
+	});
+
+	test('Alt+N fuera de rango no elige ni cierra', async () => {
+		history = [{ id: 1, text: 'única' }];
+		const view = await mountView();
+		await press({ altKey: true, code: 'Digit5', key: '5' });
+		expect(picked()).toEqual([]);
+		expect(commands()).not.toContain('hide_clipboard');
+		view.unmount();
+	});
+
+	test('numera con un badge las nueve primeras visibles, en el orden en que se ven', async () => {
+		history = Array.from({ length: 11 }, (_, i) => ({ id: 11 - i, text: `entrada ${11 - i}` }));
+		const view = await mountView();
+		expect(nums(view)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '']);
+		expect(view.find('span[aria-hidden="true"]').attributes('aria-hidden')).toBe('true');
+		view.unmount();
+	});
+
+	test('Escape con texto en la búsqueda la limpia y no cierra; vacía, cierra', async () => {
+		history = [
+			{ id: 2, text: 'alfa' },
+			{ id: 1, text: 'beta' },
+		];
+		const view = await mountView();
+		const input = view.find('input');
+		await input.setValue('alfa');
+		await settle();
+		expect(rows(view)).toHaveLength(1);
+
+		await press({ key: 'Escape' });
+		expect((input.element as HTMLInputElement).value).toBe('');
+		expect(rows(view)).toHaveLength(2);
+		expect(commands()).not.toContain('hide_clipboard');
+
+		await press({ key: 'Escape' });
+		expect(commands()).toContain('hide_clipboard');
+		expect(picked()).toEqual([]);
+		view.unmount();
+	});
+
+	test('Escape con el historial vacío igual cierra', async () => {
+		history = [];
+		const view = await mountView();
+		await press({ key: 'Escape' });
+		expect(commands()).toContain('hide_clipboard');
+		view.unmount();
+	});
+
+	test('Enter con el foco en un botón de la fila no elige la resaltada', async () => {
+		history = [{ id: 1, text: 'única' }];
+		const view = await mountView();
+		const pin = view.find('[data-pin]').element as HTMLElement;
+		pin.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+		await settle();
+		expect(picked()).toEqual([]);
+		view.unmount();
+	});
+
+	test('al borrar la última fila la resaltada se acota y Enter elige la que queda', async () => {
+		history = [
+			{ id: 2, text: 'dos' },
+			{ id: 1, text: 'uno' },
+		];
+		const view = await mountView();
+		await press({ key: 'ArrowDown' });
+		await view.findAll('[data-delete]')[1].trigger('click');
+		await settle();
+		await press({ key: 'Enter' });
+		expect(picked()).toEqual([{ id: 2 }]);
+		view.unmount();
+	});
+
+	test('al reabrirse (`window-shown`) el resaltado vuelve a la primera', async () => {
+		history = [
+			{ id: 2, text: 'dos' },
+			{ id: 1, text: 'uno' },
+		];
+		const view = await mountView();
+		await press({ key: 'ArrowDown' });
+		for (const handler of shownHandlers) handler();
+		await settle();
+		await press({ key: 'Enter' });
+		expect(picked()).toEqual([{ id: 2 }]);
+		view.unmount();
+	});
+
+	test('al desmontar la vista deja de escuchar el teclado', async () => {
+		history = [{ id: 1, text: 'uno' }];
+		const view = await mountView();
+		view.unmount();
+		tauriCalls.length = 0;
+		await press({ key: 'Enter' });
+		expect(commands()).not.toContain('clipboard_pick');
 	});
 });
 

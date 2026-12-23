@@ -41,6 +41,12 @@ pub struct LayerSpec {
     /// what makes a popup behave like a popup — it used to stay open until it
     /// was toggled again, over whatever the person clicked next.
     pub dismiss_on_unfocus: bool,
+    /// Dejar que la página maneje Escape en vez de cerrar la superficie acá. Por
+    /// omisión Escape la cierra del lado de GTK (igual que la pérdida de foco); el
+    /// portapapeles lo activa para hacer Escape en dos etapas —primero limpia la
+    /// búsqueda y recién vacía cierra— del lado de la página (vasak-desktop#347).
+    /// Sólo cambia Escape: con el foco, la pérdida de foco la sigue cerrando.
+    pub page_handles_escape: bool,
     /// Qué hacer en lugar de esconderla en el acto, cuando `dismiss_on_unfocus`
     /// pide cerrarla.
     ///
@@ -93,6 +99,7 @@ impl Default for LayerSpec {
             keyboard: KeyboardMode::None,
             start_hidden: false,
             dismiss_on_unfocus: false,
+            page_handles_escape: false,
             on_dismiss: None,
             on_hide: None,
             input_region: None,
@@ -245,8 +252,14 @@ pub fn spawn_layer_window(
         };
 
         let on_escape = dismiss.clone();
+        let page_handles_escape = spec.page_handles_escape;
         layer_win.connect_key_press_event(move |window, event| {
             if event.keyval() == gdk::keys::constants::Escape {
+                // Cuando la página maneja Escape (dos etapas, #347) se lo dejamos
+                // llegar al webview en vez de cerrar acá; si no, lo cierra GTK.
+                if page_handles_escape {
+                    return glib::Propagation::Proceed;
+                }
                 on_escape(window);
                 return glib::Propagation::Stop;
             }

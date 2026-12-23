@@ -23,6 +23,9 @@ export { describe } from '../../src/tools/clipboard-kind';
 // El agrupado también es puro y el de verdad: la vista pide `groupClipboard`
 // (fijados arriba + días; vasak-desktop#348).
 export { groupClipboard } from '../../src/tools/clipboard-groups';
+// El teclado también es puro y el de verdad: la vista pide `resolveClipboardKey`
+// (navegación, copia rápida y Escape en dos etapas; vasak-desktop#347).
+export { resolveClipboardKey } from '../../src/tools/clipboard-keyboard';
 
 /** Los manejadores que registró la vista; la prueba los dispara. */
 export const shownHandlers: Array<() => void> = [];

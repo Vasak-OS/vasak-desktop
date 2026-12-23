@@ -769,6 +769,8 @@ fn spawn_applet(
             keyboard: KeyboardMode::OnDemand,
             start_hidden: false,
             dismiss_on_unfocus: true,
+            // Los applets cierran con Escape desde GTK, como siempre (#347).
+            page_handles_escape: false,
             on_dismiss: Some(on_dismiss),
             on_hide: Some(on_hide),
             // Antes de mostrarse: ver `LayerSpec::input_region`.
