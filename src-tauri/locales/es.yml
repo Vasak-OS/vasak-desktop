@@ -607,8 +607,20 @@ components:
     feelsLike: Sensación
     previousDay: Día anterior
     nextDay: Día siguiente
+    choosePlace: Elegir ciudad
     max: "Máx. {0}"
     min: "Mín. {0}"
+  WeatherPlacePicker:
+    title: Ciudad del clima
+    close: Cerrar
+    placeholder: Buscar una ciudad…
+    automatic: Ubicación automática
+    automaticNote: Según la zona horaria
+    chosen: Ciudad elegida
+    useAutomatic: Usar automática
+    searching: Buscando…
+    failed: No se pudo buscar la ciudad
+    noResults: Sin resultados
   useNetworkState:
     connectedTo: Conectado a {0} {1}
     disconnected: Desconectado
