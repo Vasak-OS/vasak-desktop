@@ -9,12 +9,20 @@ import { defineComponent, h } from 'vue';
  * filtro es puro, también el de verdad. Sólo se doblan el bus de eventos —para
  * poder disparar `window-shown` a mano— y el logger.
  */
-export { clipboardClear, clipboardHistory, clipboardPick, hideClipboard } from '../../src/services/clipboard.service';
+export {
+	clipboardClear,
+	clipboardDelete,
+	clipboardHistory,
+	clipboardPick,
+	clipboardSetPinned,
+	hideClipboard,
+} from '../../src/services/clipboard.service';
 export { type ClipboardEntry, filterEntries } from '../../src/tools/clipboard-filter';
 // El clasificador también es puro y el de verdad: la vista pide `describe`.
 export { describe } from '../../src/tools/clipboard-kind';
-// El agrupado por día también es puro y el de verdad: la vista pide `groupByDay`.
-export { groupByDay } from '../../src/tools/clipboard-groups';
+// El agrupado también es puro y el de verdad: la vista pide `groupClipboard`
+// (fijados arriba + días; vasak-desktop#348).
+export { groupClipboard } from '../../src/tools/clipboard-groups';
 
 /** Los manejadores que registró la vista; la prueba los dispara. */
 export const shownHandlers: Array<() => void> = [];

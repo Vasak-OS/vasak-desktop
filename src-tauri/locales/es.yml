@@ -40,6 +40,9 @@ views:
   clipboard:
     search: Buscar en el historial
     clear: Limpiar el historial
+    pin: Fijar
+    unpin: Soltar
+    delete: Borrar esta entrada
     empty: No hay nada en el historial del portapapeles
     kinds:
       link: Enlace
@@ -47,6 +50,7 @@ views:
       code: Código
       text: Texto
     groups:
+      pinned: Fijados
       today: Hoy
       yesterday: Ayer
       before: Antes

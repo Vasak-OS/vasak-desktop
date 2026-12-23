@@ -24,12 +24,14 @@ import { computed, ref } from 'vue';
 import ClipboardPreview from '@/components/clipboard/ClipboardPreview.vue';
 import {
 	clipboardClear,
+	clipboardDelete,
 	clipboardHistory,
 	clipboardPick,
+	clipboardSetPinned,
 	hideClipboard,
 } from '@/services/clipboard.service';
 import { type ClipboardEntry, filterEntries } from '@/tools/clipboard-filter';
-import { groupByDay } from '@/tools/clipboard-groups';
+import { groupClipboard } from '@/tools/clipboard-groups';
 import { describe } from '@/tools/clipboard-kind';
 import { useSharedEvent } from '@/tools/event.bus';
 import { logError } from '@/utils/logger';
@@ -51,7 +53,7 @@ const now = ref(Date.now());
 // para la vista previa. El agrupado es puro y toma «ahora» como parámetro para
 // probar los bordes de la medianoche sin el reloj.
 const groups = computed(() =>
-	groupByDay(filterEntries(entries.value, filter.value), now.value).map((group) => ({
+	groupClipboard(filterEntries(entries.value, filter.value), now.value).map((group) => ({
 		bucket: group.bucket,
 		entries: group.entries.map(describe),
 	}))
@@ -73,6 +75,31 @@ async function pick(id: number): Promise<void> {
 	}
 	filter.value = '';
 	await hideClipboard();
+}
+
+// Fijar/soltar no cierra la superposición: la persona sigue administrando. Se
+// actualiza el estado local y el agrupado reubica la entrada entre su día y la
+// sección de fijadas.
+async function togglePin(entry: ClipboardEntry): Promise<void> {
+	const pinned = !entry.pinned;
+	try {
+		await clipboardSetPinned(entry.id, pinned);
+		const target = entries.value.find((candidate) => candidate.id === entry.id);
+		if (target) target.pinned = pinned;
+	} catch (error) {
+		logError('[clipboard] no se pudo fijar o soltar la entrada', error);
+	}
+}
+
+// Borrar tampoco cierra: se saca de la lista local y el backend la entierra para
+// que no reaparezca si la fuente la reofrece.
+async function remove(entry: ClipboardEntry): Promise<void> {
+	try {
+		await clipboardDelete(entry.id);
+		entries.value = entries.value.filter((candidate) => candidate.id !== entry.id);
+	} catch (error) {
+		logError('[clipboard] no se pudo borrar la entrada', error);
+	}
 }
 
 async function clearAll(): Promise<void> {
@@ -138,6 +165,32 @@ useSharedEvent('window-shown', () => {
           @click="pick(entry.id)"
         >
           <ClipboardPreview :entry="entry" />
+          <template #trailing>
+            <div class="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                class="shrink-0 rounded-corner-s p-1 hover:bg-ui-hover"
+                :class="entry.pinned ? 'text-primary' : 'text-tx-muted'"
+                :title="entry.pinned ? t('views.clipboard.unpin') : t('views.clipboard.pin')"
+                :aria-label="entry.pinned ? t('views.clipboard.unpin') : t('views.clipboard.pin')"
+                :aria-pressed="entry.pinned === true"
+                data-pin
+                @click.stop="togglePin(entry)"
+              >
+                <ThemeIcon name="view-pin-symbolic" type="symbol" :size="16" alt="" />
+              </button>
+              <button
+                type="button"
+                class="shrink-0 rounded-corner-s p-1 text-tx-muted hover:bg-ui-hover"
+                :title="t('views.clipboard.delete')"
+                :aria-label="t('views.clipboard.delete')"
+                data-delete
+                @click.stop="remove(entry)"
+              >
+                <ThemeIcon name="window-close-symbolic" type="symbol" :size="16" alt="" />
+              </button>
+            </div>
+          </template>
         </ListRow>
       </section>
     </div>

@@ -6,7 +6,7 @@
  * la prueba vale en cualquier zona horaria de la máquina.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { bucketOf, groupByDay } from '../src/tools/clipboard-groups';
+import { bucketOf, groupByDay, groupClipboard } from '../src/tools/clipboard-groups';
 
 /** Un instante en hora local. */
 const local = (y: number, mo: number, d: number, h = 0, mi = 0, s = 0, ms = 0) =>
@@ -132,5 +132,55 @@ describe('groupByDay', () => {
 		const groups = groupByDay([entry(1), entry(2, 0), entry(3, -1), entry(4, Number.NaN), entry(5, NOW)], NOW);
 		expect(groups.map((g) => g.bucket)).toEqual(['today', 'before']);
 		expect(groups[1].entries.map((e) => e.id)).toEqual([1, 2, 3, 4]);
+	});
+});
+
+describe('groupClipboard: fijadas arriba y días debajo (vasak-desktop#348)', () => {
+	const entry = (id: number, created?: number, pinned?: boolean) => ({
+		id,
+		text: `t${id}`,
+		created,
+		pinned,
+	});
+
+	test('la sección de fijadas va primero, con las fijadas en su orden', () => {
+		const entries = [
+			entry(1, NOW - 1000),
+			entry(2, NOW - 2000, true),
+			entry(3, YESTERDAY_START + 1000),
+			entry(4, YESTERDAY_START - 1000, true),
+		];
+		const groups = groupClipboard(entries, NOW);
+		expect(groups.map((g) => g.bucket)).toEqual(['pinned', 'today', 'yesterday']);
+		expect(groups[0].entries.map((e) => e.id)).toEqual([2, 4]);
+	});
+
+	test('una fijada va sólo en la sección de fijadas, no también en su día', () => {
+		const groups = groupClipboard([entry(1, NOW - 1000, true), entry(2, NOW - 2000)], NOW);
+		const today = groups.find((g) => g.bucket === 'today');
+		expect(today?.entries.map((e) => e.id)).toEqual([2]);
+		expect(groups.flatMap((g) => g.entries).filter((e) => e.id === 1)).toHaveLength(1);
+	});
+
+	test('sin fijadas no hay sección de fijadas y los días salen como en groupByDay', () => {
+		const entries = [
+			entry(1, NOW - 1000),
+			entry(2, YESTERDAY_START + 1000),
+			entry(3, YESTERDAY_START - 1000),
+			entry(4, undefined, false),
+		];
+		const groups = groupClipboard(entries, NOW);
+		expect(groups.some((g) => g.bucket === 'pinned')).toBe(false);
+		expect(groups).toEqual(groupByDay(entries, NOW));
+	});
+
+	test('con todo fijado queda sólo la sección de fijadas', () => {
+		const groups = groupClipboard([entry(1, NOW, true), entry(2, 0, true)], NOW);
+		expect(groups.map((g) => g.bucket)).toEqual(['pinned']);
+		expect(groups[0].entries.map((e) => e.id)).toEqual([1, 2]);
+	});
+
+	test('sin entradas no hay grupos', () => {
+		expect(groupClipboard([], NOW)).toEqual([]);
 	});
 });

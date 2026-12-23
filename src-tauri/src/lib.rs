@@ -318,6 +318,8 @@ pub fn run() {
             surface_is_shown,
             clipboard::clipboard_history,
             clipboard::clipboard_pick,
+            clipboard::clipboard_set_pinned,
+            clipboard::clipboard_delete,
             clipboard::clipboard_clear,
             toggle_wallpaper_picker,
             hide_wallpaper_picker,

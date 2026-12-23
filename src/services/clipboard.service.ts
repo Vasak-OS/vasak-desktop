@@ -11,6 +11,16 @@ export const clipboardPick = (id: number): Promise<void> => {
 	return invoke<void>('clipboard_pick', { id });
 };
 
+/** Fija o suelta la entrada `id`; una fijada no se poda por el tope. */
+export const clipboardSetPinned = (id: number, pinned: boolean): Promise<void> => {
+	return invoke<void>('clipboard_set_pinned', { id, pinned });
+};
+
+/** Borra la entrada `id` y la entierra: no reaparece si la fuente la reofrece. */
+export const clipboardDelete = (id: number): Promise<void> => {
+	return invoke<void>('clipboard_delete', { id });
+};
+
 /** Vacía el historial. No toca el portapapeles vivo, sólo lo recordado. */
 export const clipboardClear = (): Promise<void> => {
 	return invoke<void>('clipboard_clear');
