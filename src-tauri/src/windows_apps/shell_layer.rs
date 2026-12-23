@@ -22,9 +22,12 @@ thread_local! {
     // si no, lo cierra GTK como siempre. El portapapeles la pone y la saca según
     // tenga texto en la búsqueda (vasak-desktop#347): así el valor por omisión
     // —no reclamada— cierra con Escape, sin ventana muerta durante el remonte de
-    // la página ni un cierre que sobreviva a la apertura que lo originó. Thread-
-    // local en el hilo principal, el único que la toca (el handler de teclas de
-    // GTK y el comando, ambos sincrónicos sobre ese hilo).
+    // la página ni un cierre que sobreviva a la apertura que lo originó. Esconder
+    // la superficie también la saca ([`release_escape_claim_on_hide`]), porque la
+    // página que la puso puede morir sin desmontarse y no hay que dejar el reclamo
+    // colgado para la próxima apertura. Thread-local en el hilo principal, el único
+    // que la toca (el handler de teclas y de esconder de GTK y el comando, todos
+    // sincrónicos sobre ese hilo).
     static ESCAPE_CLAIMS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
@@ -44,6 +47,22 @@ pub fn set_escape_claim(label: &str, claim: bool) {
 /// Si la página de `label` reclama Escape ahora mismo.
 fn escape_claimed(label: &str) -> bool {
     ESCAPE_CLAIMS.with(|claims| claims.borrow().contains(label))
+}
+
+/// Al esconderse una superficie suelta su reclamo de Escape, si podía tenerlo.
+///
+/// El reclamo lo pone y lo saca la página, pero la página puede desaparecer sin
+/// llegar a soltarlo: a una superficie escondida `surface_lifecycle` le mata el
+/// `WebKitWebProcess` tras la gracia, sin desmontar Vue, así que `onBeforeUnmount`
+/// no corre. Si el reclamo sobreviviera, al reabrir GTK le pasaría Escape al
+/// webview durante la recarga —antes de que la página montada lo suelte— y Escape
+/// no cerraría (vasak-desktop#347). Atándolo a esconderse, el valor por omisión
+/// —no reclamada— vuelve siempre antes de la próxima apertura. Sólo tocan el
+/// registro las superficies que pueden reclamar Escape.
+fn release_escape_claim_on_hide(label: &str, page_handles_escape: bool) {
+    if page_handles_escape {
+        set_escape_claim(label, false);
+    }
 }
 
 /// Where the layer-shell window sits and how it reserves space.
@@ -334,8 +353,20 @@ pub fn spawn_layer_window(
 
     // Después de la primera vez que se esconde, que es parte de construirla y
     // no algo que haya que anunciar.
-    if let Some(on_hide) = spec.on_hide {
-        layer_win.connect_hide(move |_| on_hide());
+    //
+    // Al esconderse, antes que nada, la superficie suelta su reclamo de Escape
+    // (ver `release_escape_claim_on_hide`), para que no sobreviva al proceso que
+    // lo puso; después corre el `on_hide` de la superficie, si lo tiene.
+    let escape_label_hide = label.to_string();
+    let page_handles_escape_hide = spec.page_handles_escape;
+    if page_handles_escape_hide || spec.on_hide.is_some() {
+        let on_hide = spec.on_hide;
+        layer_win.connect_hide(move |_| {
+            release_escape_claim_on_hide(&escape_label_hide, page_handles_escape_hide);
+            if let Some(on_hide) = &on_hide {
+                on_hide();
+            }
+        });
     }
     gtk_window.hide();
 
@@ -598,5 +629,50 @@ mod layer_spec_tests {
     #[test]
     fn ninguna_superficie_se_aisla_si_no_lo_pide() {
         assert!(!LayerSpec::default().isolated_process);
+    }
+}
+
+#[cfg(test)]
+mod escape_claim_tests {
+    use super::{escape_claimed, release_escape_claim_on_hide, set_escape_claim};
+
+    #[test]
+    fn esconder_la_superficie_suelta_el_reclamo_de_escape_colgado() {
+        set_escape_claim("clipboard-hide-test", true);
+        assert!(escape_claimed("clipboard-hide-test"));
+
+        release_escape_claim_on_hide("clipboard-hide-test", true);
+
+        assert!(!escape_claimed("clipboard-hide-test"));
+    }
+
+    #[test]
+    fn una_superficie_que_no_maneja_escape_no_toca_el_registro() {
+        set_escape_claim("other-surface-test", true);
+
+        release_escape_claim_on_hide("other-surface-test", false);
+
+        assert!(escape_claimed("other-surface-test"));
+    }
+
+    #[test]
+    fn soltar_dos_veces_o_sin_reclamo_es_inocuo() {
+        release_escape_claim_on_hide("idempotent-test", true);
+        assert!(!escape_claimed("idempotent-test"));
+        set_escape_claim("idempotent-test", true);
+        release_escape_claim_on_hide("idempotent-test", true);
+        release_escape_claim_on_hide("idempotent-test", true);
+        assert!(!escape_claimed("idempotent-test"));
+    }
+
+    #[test]
+    fn esconder_una_superficie_no_suelta_el_reclamo_de_otra() {
+        set_escape_claim("surface-a-test", true);
+        set_escape_claim("surface-b-test", true);
+
+        release_escape_claim_on_hide("surface-a-test", true);
+
+        assert!(!escape_claimed("surface-a-test"));
+        assert!(escape_claimed("surface-b-test"));
     }
 }
