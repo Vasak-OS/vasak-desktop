@@ -54,6 +54,54 @@ export type ClipboardKeyEvent = Pick<
 /** La tecla física de la fila de números, 1 a 9: la base de la copia rápida. */
 const QUICK_PICK = /^Digit([1-9])$/;
 
+/**
+ * Tab / Shift+Tab rota los filtros por tipo, cuando hay al menos dos para rotar.
+ * Devuelve `null` si la tecla no es Tab (o lleva otro modificador), para que el
+ * resolutor siga mirando; `none` si es Tab pero no hay filtros, y entonces Tab
+ * conserva su recorrido de foco normal.
+ */
+function resolveFilterCycle(
+	event: ClipboardKeyEvent,
+	state: ClipboardKeyState
+): ClipboardKeyAction | null {
+	if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return null;
+	if (state.filterCount <= 1) return { kind: 'none' };
+	return { kind: 'cycle-filter', direction: event.shiftKey ? -1 : 1 };
+}
+
+/**
+ * Alt+1..9: copia rápida de la N-ésima entrada visible (las fijadas incluidas,
+ * que van primero). Se lee de `code` —la tecla física— y no de `key` para no
+ * depender del carácter que Alt produzca en cada distribución de teclado.
+ * Devuelve `null` si no es Alt (o lleva Ctrl/Meta); `none` si es Alt pero no cae
+ * en un dígito 1-9 o pide una entrada fuera de rango.
+ */
+function resolveQuickPick(
+	event: ClipboardKeyEvent,
+	state: ClipboardKeyState
+): ClipboardKeyAction | null {
+	if (!event.altKey || event.ctrlKey || event.metaKey) return null;
+	const match = QUICK_PICK.exec(event.code);
+	if (match === null) return { kind: 'none' };
+	const target = Number(match[1]) - 1;
+	return target < state.length ? { kind: 'pick', index: target, paste: true } : { kind: 'none' };
+}
+
+/**
+ * Flechas y Enter sobre una lista con al menos una entrada: mover el resaltado
+ * (dando la vuelta) o elegir la resaltada. Shift+Enter pide «sólo copiar» (el
+ * gancho del auto-pegado, otro issue): hoy ambos copian y cierran, pero el flag
+ * ya distingue para que ese cambio no tenga que volver a tocar el teclado.
+ */
+function resolveListNav(event: ClipboardKeyEvent, state: ClipboardKeyState): ClipboardKeyAction {
+	if (event.key === 'ArrowDown') return { kind: 'move', index: (state.index + 1) % state.length };
+	if (event.key === 'ArrowUp') {
+		return { kind: 'move', index: (state.index - 1 + state.length) % state.length };
+	}
+	if (event.key === 'Enter') return { kind: 'pick', index: state.index, paste: !event.shiftKey };
+	return { kind: 'none' };
+}
+
 export function resolveClipboardKey(
 	event: ClipboardKeyEvent,
 	state: ClipboardKeyState
@@ -72,37 +120,13 @@ export function resolveClipboardKey(
 		return state.hasQuery ? { kind: 'clear-search' } : { kind: 'close' };
 	}
 
-	// Tab / Shift+Tab rota los filtros por tipo, cuando hay al menos dos para rotar.
-	// Sin filtros devuelve `none` y Tab sigue moviendo el foco como siempre.
-	if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
-		if (state.filterCount > 1) {
-			return { kind: 'cycle-filter', direction: event.shiftKey ? -1 : 1 };
-		}
-		return { kind: 'none' };
-	}
+	const filterCycle = resolveFilterCycle(event, state);
+	if (filterCycle !== null) return filterCycle;
 
-	// Alt+1..9: copia rápida de la N-ésima entrada visible (las fijadas incluidas,
-	// que van primero). Se lee de `code` —la tecla física— y no de `key` para no
-	// depender del carácter que Alt produzca en cada distribución de teclado. Fuera
-	// de rango (hay menos de N visibles) no hace nada.
-	if (event.altKey && !event.ctrlKey && !event.metaKey) {
-		const match = QUICK_PICK.exec(event.code);
-		if (match === null) return { kind: 'none' };
-		const target = Number(match[1]) - 1;
-		return target < state.length ? { kind: 'pick', index: target, paste: true } : { kind: 'none' };
-	}
+	const quickPick = resolveQuickPick(event, state);
+	if (quickPick !== null) return quickPick;
 
-	// De acá en más hace falta al menos una entrada.
+	// De acá en más (flechas y Enter) hace falta al menos una entrada.
 	if (state.length === 0) return { kind: 'none' };
-
-	if (event.key === 'ArrowDown') return { kind: 'move', index: (state.index + 1) % state.length };
-	if (event.key === 'ArrowUp') {
-		return { kind: 'move', index: (state.index - 1 + state.length) % state.length };
-	}
-	// Enter elige la resaltada. Shift+Enter pide «sólo copiar» (el gancho del
-	// auto-pegado, otro issue): hoy ambos copian y cierran, pero el flag ya
-	// distingue para que ese cambio no tenga que volver a tocar el teclado.
-	if (event.key === 'Enter') return { kind: 'pick', index: state.index, paste: !event.shiftKey };
-
-	return { kind: 'none' };
+	return resolveListNav(event, state);
 }

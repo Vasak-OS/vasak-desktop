@@ -107,12 +107,11 @@ async function refresh(): Promise<void> {
 	}
 }
 
-// `paste` hoy no hace diferencia: elegir siempre copia y cierra. Es el gancho del
-// auto-pegado (otro issue): Enter pediría pegar (`paste=true`) y Shift+Enter sólo
-// copiar (`paste=false`). Se deja pasado para que ese cambio no tenga que volver a
-// tocar el teclado; mientras tanto se referencia sin usarlo.
-async function pick(id: number, paste = true): Promise<void> {
-	void paste;
+// `_paste` hoy no hace diferencia: elegir siempre copia y cierra. Es el gancho del
+// auto-pegado (otro issue): Enter pediría pegar (`true`) y Shift+Enter sólo copiar
+// (`false`). Se deja en la firma para que ese cambio no tenga que volver a tocar el
+// teclado; va con guion bajo porque todavía no se usa.
+async function pick(id: number, _paste = true): Promise<void> {
 	try {
 		await clipboardPick(id);
 	} catch (error) {
