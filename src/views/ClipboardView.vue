@@ -40,11 +40,18 @@ const entries = ref<ClipboardEntry[]>([]);
 const filter = ref('');
 
 const isEmpty = computed(() => entries.value.length === 0);
+// El instante con que se agrupa. `Date.now()` no es reactivo, así que se guarda
+// en un ref y se vuelve a muestrear en cada apertura (`window-shown`): la
+// superposición se esconde y se vuelve a mostrar, no se destruye, y en cada
+// apertura los grupos se reevalúan con la hora de ese momento. (Quedarse abierta
+// cruzando la medianoche local sin reabrirse es el único caso que no cubre; para
+// un selector efímero que se cierra al perder el foco no vale un temporizador.)
+const now = ref(Date.now());
 // La lista filtrada, agrupada por día (Hoy/Ayer/Antes) y ya clasificada por tipo
-// para la vista previa. `Date.now()` acá, no en el agrupado, que es puro y toma
-// «ahora» como parámetro para probar los bordes de la medianoche sin el reloj.
+// para la vista previa. El agrupado es puro y toma «ahora» como parámetro para
+// probar los bordes de la medianoche sin el reloj.
 const groups = computed(() =>
-	groupByDay(filterEntries(entries.value, filter.value), Date.now()).map((group) => ({
+	groupByDay(filterEntries(entries.value, filter.value), now.value).map((group) => ({
 		bucket: group.bucket,
 		entries: group.entries.map(describe),
 	}))
@@ -83,6 +90,7 @@ async function clearAll(): Promise<void> {
 void refresh(); // NOSONAR
 useSharedEvent('window-shown', () => {
 	filter.value = '';
+	now.value = Date.now();
 	void refresh();
 });
 </script>

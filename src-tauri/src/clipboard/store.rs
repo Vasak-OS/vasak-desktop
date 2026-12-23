@@ -39,9 +39,10 @@ pub const TEXT_MIMES: [&str; 4] = [
 /// entró al portapapeles.
 ///
 /// `created` es el instante —milisegundos desde la época— en que la entrada se
-/// guardó o volvió a copiarse. Como el anillo siempre pone al frente lo que
-/// acaba de entrar (ver [`insert`]), la lista queda ordenada por `created`
-/// descendente, y la vista la agrupa por día (vasak-desktop#349).
+/// guardó o volvió a copiarse. El anillo siempre pone al frente lo que acaba de
+/// entrar (ver [`insert`]), así que la lista va de lo más reciente a lo más
+/// viejo; `created` acompaña ese orden salvo que el reloj del sistema retroceda,
+/// caso que el agrupado por día de la vista tolera (vasak-desktop#349).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Entry {
     pub id: u64,
@@ -160,11 +161,20 @@ fn now_ms() -> u64 {
 }
 
 /// Guarda `text` al frente del historial (dedup + tope). Lo llama el vigía.
+///
+/// El instante se muestrea **con el candado tomado**, para que el orden en que
+/// las entradas entran al anillo sea el mismo en que se fechan: muestrearlo antes
+/// dejaría que dos `remember` en carrera pusieran al frente la de fecha más vieja.
 pub fn remember(text: String) {
-    let now = now_ms();
     let mut guard = lock();
     let store = &mut *guard;
-    insert(&mut store.ring, text, CAPACITY, &mut store.next_id, now);
+    insert(
+        &mut store.ring,
+        text,
+        CAPACITY,
+        &mut store.next_id,
+        now_ms(),
+    );
 }
 
 /// Una copia del historial, de la más reciente a la más vieja.
