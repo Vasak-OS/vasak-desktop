@@ -27,6 +27,17 @@ export const clipboardClear = (): Promise<void> => {
 };
 
 /**
+ * La página reclama o suelta Escape. Lo reclama mientras la búsqueda tiene texto,
+ * para que Escape la limpie (primera etapa) en vez de cerrar; con la búsqueda
+ * vacía lo suelta y Escape cierra del lado de GTK (vasak-desktop#347). Así no hay
+ * una ventana muerta durante el remonte de la página ni un cierre que sobreviva a
+ * la apertura que lo originó: cerrar es siempre sincrónico del lado nativo.
+ */
+export const clipboardEscapeClaim = (claim: boolean): Promise<void> => {
+	return invoke<void>('set_clipboard_escape_claim', { claim });
+};
+
+/**
  * Esconde la superposición del historial.
  *
  * Como el centro de control: la página no se cierra sola con el conmutador —el
