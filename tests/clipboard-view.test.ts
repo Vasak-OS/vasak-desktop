@@ -22,6 +22,12 @@ type Internals = { invoke: (cmd: string, args: unknown) => Promise<unknown> };
 /** Lo que el backend de mentira tiene en el historial. La prueba lo cambia. */
 let history: Array<{ id: number; text: string; created?: number; pinned?: boolean }> = [];
 
+/** Ids que el backend de mentira poda al soltarlos (simula el tope al perder la exención). */
+let prunedOnUnpin = new Set<number>();
+
+/** Si está puesta, `clipboard_set_pinned` espera a que la prueba la resuelva. */
+let holdSetPinned: Promise<void> | null = null;
+
 const settle = async () => {
 	for (let i = 0; i < 6; i++) await nextTick();
 	await new Promise((resolve) => setTimeout(resolve, 0));
@@ -37,7 +43,24 @@ beforeAll(async () => {
 	internals.invoke = async (cmd, args) => {
 		if (cmd === 'clipboard_history') {
 			tauriCalls.push({ cmd, args });
-			return history;
+			return history.map((entry) => ({ ...entry }));
+		}
+		// El backend de mentira tiene estado: fijar, soltar y borrar cambian `history`,
+		// así un `clipboard_history` posterior refleja lo que de verdad pasó.
+		if (cmd === 'clipboard_set_pinned') {
+			tauriCalls.push({ cmd, args });
+			if (holdSetPinned) await holdSetPinned;
+			const { id, pinned } = args as { id: number; pinned: boolean };
+			const target = history.find((entry) => entry.id === id);
+			if (target) target.pinned = pinned;
+			if (!pinned && prunedOnUnpin.has(id)) history = history.filter((entry) => entry.id !== id);
+			return undefined;
+		}
+		if (cmd === 'clipboard_delete') {
+			tauriCalls.push({ cmd, args });
+			const { id } = args as { id: number };
+			history = history.filter((entry) => entry.id !== id);
+			return undefined;
 		}
 		return original(cmd, args);
 	};
@@ -49,6 +72,8 @@ afterEach(() => {
 	logged.length = 0;
 	shownHandlers.length = 0;
 	history = [];
+	prunedOnUnpin = new Set();
+	holdSetPinned = null;
 	document.body.innerHTML = '';
 });
 
@@ -239,6 +264,66 @@ describe('fijar y borrar una entrada (vasak-desktop#348)', () => {
 		const call = tauriCalls.find((c) => c.cmd === 'clipboard_set_pinned');
 		expect(call?.args).toEqual({ id: 9, pinned: false });
 		expect(view.findAll('[data-group]').map((g) => g.attributes('data-bucket'))).toEqual(['today']);
+		view.unmount();
+	});
+
+	test('soltar una fijada que el backend poda la saca de la lista, sin fila fantasma', async () => {
+		history = [
+			{ id: 2, text: 'de hoy', created: Date.now() },
+			{ id: 1, text: 'fijada vieja', created: 1, pinned: true },
+		];
+		// Al perder la exención, el tope del backend descarta justo esa entrada.
+		prunedOnUnpin = new Set([1]);
+		const view = await mountView();
+		expect(rows(view)).toHaveLength(2);
+
+		await view.find('[data-pin]').trigger('click');
+		await settle();
+
+		expect(tauriCalls.find((c) => c.cmd === 'clipboard_set_pinned')?.args).toEqual({ id: 1, pinned: false });
+		expect(rows(view).map((r) => r.text())).toEqual(['de hoy']);
+		expect(view.text()).not.toContain('fijada vieja');
+		view.unmount();
+	});
+
+	test('dos clics seguidos en fijar mandan una sola orden y el botón queda deshabilitado mientras tanto', async () => {
+		history = [{ id: 5, text: 'una', created: Date.now() }];
+		let release: () => void = () => {};
+		holdSetPinned = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const view = await mountView();
+		const pin = view.find('[data-pin]');
+
+		await pin.trigger('click');
+		await settle();
+		expect(pin.attributes('disabled')).toBeDefined();
+		await pin.trigger('click');
+		await settle();
+		expect(tauriCalls.filter((c) => c.cmd === 'clipboard_set_pinned')).toHaveLength(1);
+
+		release();
+		await settle();
+		expect(view.find('[data-pin]').attributes('disabled')).toBeUndefined();
+		expect(tauriCalls.filter((c) => c.cmd === 'clipboard_set_pinned')).toHaveLength(1);
+		expect(view.find('[data-bucket="pinned"]').exists()).toBe(true);
+		view.unmount();
+	});
+
+	test('borrar la última fila deja a mano «limpiar» para vaciar también la tumba', async () => {
+		history = [{ id: 1, text: 'la única' }];
+		const view = await mountView();
+
+		await view.find('[data-delete]').trigger('click');
+		await settle();
+		expect(rows(view)).toHaveLength(0);
+		expect(view.find('[data-clear]').exists()).toBe(true);
+
+		await view.find('[data-clear]').trigger('click');
+		await settle();
+		expect(commands()).toContain('clipboard_clear');
+		// Ya sin tumba ni historial, no hay nada que limpiar.
+		expect(view.find('[data-clear]').exists()).toBe(false);
 		view.unmount();
 	});
 

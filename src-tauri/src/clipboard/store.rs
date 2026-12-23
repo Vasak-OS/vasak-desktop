@@ -47,7 +47,11 @@ pub const TEXT_MIMES: [&str; 4] = [
 /// `pinned` marca las entradas fijadas (vasak-desktop#348): las exime del podado
 /// por tope —nunca se descartan para hacer lugar—, pero no las reordena. Es
 /// estado de uso de la entrada, no configuración de la persona, así que vive con
-/// el historial (acá, en memoria), no en vasak-settings.
+/// el historial (acá, en memoria), no en vasak-settings. Como quedan exentas del
+/// tope, el anillo puede crecer más allá de `CAPACITY` con fijadas; no se les
+/// pone un límite propio porque recortarlas en silencio sería descartar lo que la
+/// persona eligió conservar. Lo acota el uso: sólo se fija lo que ya está en el
+/// historial, un fijado por copia distinta, a mano.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Entry {
     pub id: u64,
@@ -206,6 +210,14 @@ struct Store {
     /// Los textos que la persona borró a mano: no se vuelven a guardar mientras
     /// dure la sesión (vasak-desktop#348). Vive en memoria con el historial, que
     /// tampoco toca el disco (vasak-desktop#217).
+    ///
+    /// A diferencia del anillo, esta tumba **no tiene tope**: cada borrado de un
+    /// texto distinto guarda su texto completo hasta `clear()` o el cierre de la
+    /// sesión. Es a propósito: ponerle un tope y descartar los más viejos dejaría
+    /// resucitar lo que la persona borró, que es justo lo que la tumba evita. El
+    /// crecimiento lo acota el uso —un borrado por texto distinto, a mano—, no un
+    /// límite. Es texto en claro de un borrado que sigue en RAM: aceptable porque
+    /// todo el historial ya lo es, y se va con la sesión.
     hidden: HashSet<String>,
 }
 
