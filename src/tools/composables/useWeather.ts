@@ -11,8 +11,10 @@ import {
 	weatherRelease,
 	weatherStore,
 } from '@/services/weather.service';
+import { citySearchUrl } from '@/tools/city-search';
 import { createVisibilityListener } from '@/tools/composables/visibility-listener';
 import { forecastUrl } from '@/tools/forecast-url';
+import { type ChosenPlace, readChosenPlace, samePlace } from '@/tools/weather-place';
 import {
 	METRIC_UNITS,
 	readWeatherUnits,
@@ -49,21 +51,29 @@ const loading = ref(false);
 let lastUnits: WeatherUnits = METRIC_UNITS;
 
 /**
- * Un cambio de unidad que llegó mientras había un pedido en vuelo. Ese pedido
- * sale con la unidad anterior y, al guardarse, deja el cache «fresco» en esa
- * unidad: nadie lo volvería a pedir hasta que expire (diez minutos). Se marca
- * acá para que, apenas termine, se venza lo guardado y se vuelva a pedir con la
- * unidad nueva (ver el cierre de `refresh`).
+ * La ciudad elegida la última vez que se pidió el pronóstico, o `null` si la
+ * ubicación es automática. Como `lastUnits`, sirve para decidir si un
+ * `config-changed` tocó el clima: si la ciudad cambió hay que vencer lo guardado
+ * y volver a pedir. Se pone al día en `start`.
  */
-let unitChangeWhileLoading = false;
+let lastPlace: ChosenPlace | null = null;
 
-/** Las unidades elegidas, o las métricas si no se pudo leer la configuración. */
-async function currentUnits(): Promise<WeatherUnits> {
+/**
+ * Un cambio de unidad o de ciudad que llegó mientras había un pedido en vuelo.
+ * Ese pedido sale con la unidad o la ciudad anterior y, al guardarse, deja el
+ * cache «fresco» así: nadie lo volvería a pedir hasta que expire (diez minutos).
+ * Se marca acá para que, apenas termine, se venza lo guardado y se vuelva a pedir
+ * con lo nuevo (ver el cierre de `refresh`).
+ */
+let inputsChangedWhileLoading = false;
+
+/** La configuración entera, o `null` si no se pudo leer: nunca lanza. */
+async function readConfigSafe(): Promise<unknown> {
 	try {
-		return readWeatherUnits(await readConfig());
+		return await readConfig();
 	} catch (error) {
-		console.warn('[clima] No se pudo leer la unidad; se usa métrico:', error);
-		return METRIC_UNITS;
+		console.warn('[clima] No se pudo leer la configuración:', error);
+		return null;
 	}
 }
 
@@ -108,33 +118,47 @@ const visibility = createVisibilityListener(
 );
 
 /**
- * Coordenadas a partir de la zona horaria.
+ * El lugar para pedir el pronóstico: la ciudad elegida si hay, si no la
+ * compartida, si no la deducida de la zona horaria.
  *
- * Antes esto mandaba la IP del usuario a `http://ip-api.com` —en texto plano, a
- * un tercero, cada vez que se abría el menú—. La zona horaria ya nombra una
- * ciudad cercana y es información local, así que geocodificarla contra el mismo
- * proveedor del pronóstico no agrega ningún tercero y no manda la IP a ninguna
- * parte.
+ * `chosen` es lo que leyó la configuración (`weather.place`, ver
+ * `weather-place.ts`). Si hay ciudad elegida gana sobre todo y se devuelve
+ * `chosen: true`: con eso `refresh` sabe que **no** debe guardar ese lugar en el
+ * cache compartido de Rust —ese cache es sólo para la ubicación automática—, así
+ * volver a automática revierte de verdad y no reusa las coordenadas de la ciudad
+ * que se había elegido.
+ *
+ * Sin ciudad elegida, las coordenadas salen del cache de Rust si alguna ventana
+ * ya las averiguó; si no, de la zona horaria. Antes esto mandaba la IP del
+ * usuario a `http://ip-api.com` —en texto plano, a un tercero, cada vez que se
+ * abría el menú—. La zona horaria ya nombra una ciudad cercana y es información
+ * local, así que geocodificarla contra el mismo proveedor del pronóstico no
+ * agrega ningún tercero y no manda la IP a ninguna parte.
  */
-async function guessPlace(): Promise<WeatherPlace> {
+async function resolvePlace(
+	chosen: ChosenPlace | null
+): Promise<{ place: WeatherPlace; chosen: boolean }> {
+	if (chosen) {
+		return { place: { lat: chosen.latitude, lon: chosen.longitude }, chosen: true };
+	}
+
 	const saved = await weatherPlace();
-	if (saved) return saved;
+	if (saved) return { place: saved, chosen: false };
 
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	const city = zone?.split('/').pop()?.replaceAll('_', ' ');
 
 	if (!city) throw new Error(`No se pudo deducir la ciudad de la zona horaria: ${zone}`);
 
-	const response = await fetch(
-		`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&format=json`,
-		{ signal: AbortSignal.timeout(REQUEST_TIMEOUT) }
-	);
+	const response = await fetch(citySearchUrl(city, { count: 1 }), {
+		signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+	});
 	const places = await response.json();
 	const place = places?.results?.[0];
 
 	if (!place) throw new Error(`Sin coordenadas para ${city}`);
 
-	return { lat: place.latitude, lon: place.longitude };
+	return { place: { lat: place.latitude, lon: place.longitude }, chosen: false };
 }
 
 async function fetchForecast(place: WeatherPlace, units: WeatherUnits) {
@@ -166,22 +190,33 @@ async function refresh() {
 	loading.value = true;
 
 	try {
-		const units = await currentUnits();
+		// Sin fallback silencioso: si la configuración no se puede leer no se sabe
+		// qué ciudad eligió la persona, y tratarla como automática pediría —y
+		// publicaría como fresco— el clima de otro lugar, tapando su elección por
+		// diez minutos. Que lance: el `catch` de abajo suelta el turno y deja lo
+		// que ya se mostraba.
+		const config = await readConfig();
+		const units = readWeatherUnits(config);
 		lastUnits = units;
-		const place = await guessPlace();
+		const chosenPlace = readChosenPlace(config);
+		lastPlace = chosenPlace;
+		const { place, chosen } = await resolvePlace(chosenPlace);
 		const forecast = await fetchForecast(place, units);
 
-		if (unitChangeWhileLoading) {
-			// La unidad cambió mientras se pedía: este pronóstico salió en la
-			// anterior. No se publica —ni local ni por `weather-updated`— porque
-			// sería un parpadeo y, si el reintento fallara, quedaría a la vista en
-			// todas las ventanas. Se suelta el turno para que el reintento del
-			// cierre pueda reclamar y pedir ya en la unidad nueva.
+		if (inputsChangedWhileLoading) {
+			// La unidad o la ciudad cambió mientras se pedía: este pronóstico salió
+			// con lo anterior. No se publica —ni local ni por `weather-updated`—
+			// porque sería un parpadeo y, si el reintento fallara, quedaría a la
+			// vista en todas las ventanas. Se suelta el turno para que el reintento
+			// del cierre pueda reclamar y pedir ya con lo nuevo.
 			await weatherRelease().catch(() => {});
 		} else {
 			data.value = forecast;
 			failed.value = false;
-			await weatherStore(forecast, place);
+			// La ciudad elegida no va al cache compartido de Rust: ese cache es
+			// sólo para la ubicación automática, así volver a automática no reusa
+			// las coordenadas de la ciudad que se había elegido.
+			await weatherStore(forecast, chosen ? null : place);
 		}
 	} catch (error) {
 		// Estar sin red es lo normal acá, no una excepción para gritar.
@@ -192,11 +227,11 @@ async function refresh() {
 		loading.value = false;
 	}
 
-	// La unidad cambió mientras se pedía: el pedido en vuelo no se publicó y ya
-	// soltó el turno (ver arriba). Se vence lo que hubiera en cache y se vuelve a
-	// pedir, ahora con `loading` en falso y en la unidad nueva.
-	if (unitChangeWhileLoading) {
-		unitChangeWhileLoading = false;
+	// La unidad o la ciudad cambió mientras se pedía: el pedido en vuelo no se
+	// publicó y ya soltó el turno (ver arriba). Se vence lo que hubiera en cache y
+	// se vuelve a pedir, ahora con `loading` en falso y con lo nuevo.
+	if (inputsChangedWhileLoading) {
+		inputsChangedWhileLoading = false;
 		await weatherInvalidate().catch(() => {});
 		void refresh();
 	}
@@ -222,30 +257,47 @@ async function start() {
 		failed.value = false;
 	}).catch((error) => console.error('[clima] No se pudo escuchar las actualizaciones:', error));
 
-	// La unidad al arrancar: la base contra la que se compara un cambio
-	// posterior. Así esta ventana reacciona aunque sólo haya leído el cache.
-	currentUnits()
-		.then((units) => {
-			lastUnits = units;
+	// La unidad y la ciudad al arrancar: la base contra la que se compara un
+	// cambio posterior. Así esta ventana reacciona aunque sólo haya leído el cache.
+	readConfigSafe()
+		.then((config) => {
+			lastUnits = readWeatherUnits(config);
+			lastPlace = readChosenPlace(config);
 		})
 		.catch(() => {});
 
-	// Al cambiar la unidad en Ajustes, el pronóstico en cache quedó en la unidad
-	// anterior: se lo vence y se vuelve a pedir en la nueva. Un `config-changed`
-	// de otra cosa —tema, fuente— no toca la red. La coordinación la hace el
-	// turno de Rust: `weather_invalidate` no lo suelta, así que una sola ventana
-	// sale a pedir y el resto recibe el resultado por `weather-updated`.
+	// Al cambiar la unidad o la ciudad en Ajustes o en el widget, el pronóstico en
+	// cache quedó con lo anterior: se lo vence y se vuelve a pedir con lo nuevo. Un
+	// `config-changed` de otra cosa —tema, fuente— no toca la red. La coordinación
+	// la hace el turno de Rust: `weather_invalidate` no lo suelta, así que una sola
+	// ventana sale a pedir y el resto recibe el resultado por `weather-updated`.
 	listen('config-changed', async () => {
-		const units = await currentUnits();
-		if (sameWeatherUnits(units, lastUnits)) return;
+		// Si no se puede leer la configuración del cambio, no se toca nada: tomarla
+		// como vacía vencería el cache y volvería a pedir en la ubicación automática,
+		// tapando la ciudad elegida. Mejor mantener lo que había hasta poder leerla.
+		let config: unknown;
+		try {
+			config = await readConfig();
+		} catch (error) {
+			console.warn(
+				'[clima] No se pudo leer la configuración tras un cambio; se mantiene lo anterior:',
+				error
+			);
+			return;
+		}
+		const units = readWeatherUnits(config);
+		const place = readChosenPlace(config);
+		if (sameWeatherUnits(units, lastUnits) && samePlace(place, lastPlace)) return;
 		lastUnits = units;
-		// Si justo hay un pedido en vuelo, sale con la unidad anterior: se marca
-		// para vencer y volver a pedir cuando termine (ver el cierre de `refresh`).
-		if (loading.value) unitChangeWhileLoading = true;
+		lastPlace = place;
+		// Si justo hay un pedido en vuelo, sale con la unidad y la ciudad
+		// anteriores: se marca para vencer y volver a pedir cuando termine (ver el
+		// cierre de `refresh`).
+		if (loading.value) inputsChangedWhileLoading = true;
 		try {
 			await weatherInvalidate();
 		} catch (error) {
-			console.warn('[clima] No se pudo vencer el cache tras cambiar la unidad:', error);
+			console.warn('[clima] No se pudo vencer el cache tras cambiar la configuración:', error);
 		}
 		void refresh();
 	}).catch((error) =>

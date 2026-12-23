@@ -10,6 +10,7 @@ import {
 	toIsoDate,
 } from '@vasakgroup/vue-libvasak';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import WeatherPlacePicker from '@/components/widgets/WeatherPlacePicker.vue';
 import { useWeather } from '@/tools/composables/useWeather';
 import { dayWeather, type ForecastData, weatherIcon, weatherRings } from '@/tools/date-board';
 import { canStep, dayOptions, stepDate, weatherLayout } from '@/tools/weather-widget';
@@ -40,6 +41,9 @@ const props = defineProps<{
 }>();
 
 const soloHoy = computed(() => props.variant === 'today');
+
+/** Si el panel para elegir la ciudad está abierto sobre el widget. */
+const pickerOpen = ref(false);
 
 // Los datos no son de este componente: los pide una sola ventana y los comparte
 // el cache de Rust. Ver useWeather.
@@ -136,14 +140,25 @@ const layout = computed(() =>
 </script>
 
 <template>
-  <div ref="box" class="h-full min-h-0 w-full p-[3cqmin]">
+  <div ref="box" class="relative h-full min-h-0 w-full p-[3cqmin]">
     <!-- Sin datos todavía, o sin red: el widget dice qué pasa en vez de quedar
-         en blanco. -->
+         en blanco. Igual se puede elegir la ciudad: la detección automática pudo
+         ser lo que falló. -->
     <div
       v-if="!listo"
-      class="flex h-full items-center justify-center p-2 text-center text-tx-main/60"
+      class="relative flex h-full items-center justify-center p-2 text-center text-tx-main/60"
     >
       {{ failed ? t('components.WeatherWidget.failed') : t('components.WeatherWidget.loading') }}
+      <ActionButton
+        class="absolute right-1 top-1"
+        label=""
+        icon="mark-location"
+        :icon-alt="t('components.WeatherWidget.choosePlace')"
+        :title="t('components.WeatherWidget.choosePlace')"
+        variant="ghost"
+        size="sm"
+        @click="pickerOpen = true"
+      />
     </div>
 
     <!-- El clima del día, en una tarjeta como la del tablero de fecha. -->
@@ -151,8 +166,18 @@ const layout = computed(() =>
       v-else
       class="flex h-full min-h-0 flex-col gap-[3cqmin] rounded-corner-l border border-ui-line bg-ui-surface/70 p-[3cqmin]"
     >
-      <!-- Qué día: con flechas para pasar a otro, salvo en la variante de hoy. -->
+      <!-- Qué día: con flechas para pasar a otro, salvo en la variante de hoy, y
+           el botón para elegir la ciudad del clima. -->
       <div class="flex min-w-0 items-center gap-1">
+        <ActionButton
+          label=""
+          icon="mark-location"
+          :icon-alt="t('components.WeatherWidget.choosePlace')"
+          :title="t('components.WeatherWidget.choosePlace')"
+          variant="ghost"
+          size="sm"
+          @click="pickerOpen = true"
+        />
         <ActionButton
           v-if="!soloHoy"
           label=""
@@ -239,5 +264,8 @@ const layout = computed(() =>
         />
       </div>
     </div>
+
+    <!-- El panel para elegir la ciudad, encima del widget. -->
+    <WeatherPlacePicker v-if="pickerOpen" @close="pickerOpen = false" />
   </div>
 </template>

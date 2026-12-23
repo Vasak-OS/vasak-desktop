@@ -194,15 +194,19 @@ describe('las unidades del clima', () => {
 		expect(query.get('wind_speed_unit')).toBe('kmh');
 	});
 
-	test('si no se puede leer la configuración, pide el sistema métrico', async () => {
+	test('si no se puede leer la configuración, no pide, suelta el turno y conserva lo mostrado', async () => {
 		handlers[readConfig] = () => {
 			throw new Error('sin config-manager');
 		};
 		requested.length = 0;
+		const shown = weather.current.value;
+		const mark = calls.length;
 
 		await weather.refresh();
 
-		expect(requested).toEqual([forecastUrl(place)]);
+		expect(requested).toEqual([]);
+		expect(calls.slice(mark).map((call) => call.cmd)).toContain('weather_release');
+		expect(weather.current.value).toBe(shown);
 	});
 
 	test('al cambiar la unidad vence lo guardado y vuelve a pedir; un cambio ajeno no toca la red', async () => {
@@ -327,5 +331,192 @@ describe('las unidades del clima', () => {
 		// descartado ocurre antes y no alcanza).
 		const cmds = run.map((call) => call.cmd);
 		expect(cmds.lastIndexOf('weather_release')).toBeGreaterThan(cmds.lastIndexOf('weather_claim'));
+	});
+});
+
+/**
+ * La ciudad elegida de vasak-desktop#337: se lee de `weather.place` en
+ * `vasak.conf` y gana sobre la ubicación automática. Va al final: el estado del
+ * módulo es único y esta sección arranca con la última ciudad en automática.
+ */
+describe('la ciudad elegida del clima', () => {
+	const readConfig = 'plugin:config-manager|read_config';
+	const cached = { lat: -34.6, lon: -58.38 };
+	const cordoba = { name: 'Córdoba, Argentina', latitude: -31.4, longitude: -64.18 };
+	const rosario = { name: 'Rosario, Argentina', latitude: -32.95, longitude: -60.64 };
+	const configChanged = () => Promise.all((listeners['config-changed'] ?? []).map((l) => l({})));
+	const setPlace = (place: unknown) => {
+		handlers[readConfig] = () => JSON.stringify({ weather: { place } });
+	};
+
+	/** El cache de Rust modelado como en producción: el reclamo entra si está vencido. */
+	function resetCache() {
+		let fresh = false;
+		handlers.weather_claim = () => !fresh;
+		handlers.weather_store = () => {
+			fresh = true;
+			return null;
+		};
+		handlers.weather_invalidate = () => {
+			fresh = false;
+			return null;
+		};
+		handlers.weather_place = () => cached;
+		respond = async () => new Response(JSON.stringify(saved));
+		requested.length = 0;
+	}
+
+	test('pide el pronóstico en las coordenadas de la ciudad y no la guarda en el cache de Rust', async () => {
+		resetCache();
+		setPlace(cordoba);
+		const mark = calls.length;
+
+		await weather.refresh();
+
+		expect(requested).toEqual([forecastUrl({ lat: cordoba.latitude, lon: cordoba.longitude })]);
+		const store = calls.slice(mark).find((call) => call.cmd === 'weather_store');
+		expect(store?.args.lugar).toBeNull();
+		expect(store?.args.datos).toEqual(saved);
+	});
+
+	test('la ciudad de la configuración gana sobre las coordenadas guardadas por Rust', async () => {
+		resetCache();
+		setPlace(cordoba);
+
+		await weather.refresh();
+
+		const url = new URL(requested[0] as string).searchParams;
+		expect(url.get('latitude')).toBe(String(cordoba.latitude));
+		expect(url.get('longitude')).toBe(String(cordoba.longitude));
+		expect(requested[0]).not.toBe(forecastUrl(cached));
+	});
+
+	test('al cambiar la ciudad vence lo guardado y vuelve a pedir en la nueva; un cambio ajeno no toca la red', async () => {
+		resetCache();
+		setPlace(cordoba);
+		await weather.refresh(); // la base: Córdoba
+		requested.length = 0;
+
+		// La misma ciudad (p. ej. cambió el tema): ni invalidación ni pedido.
+		const before = calls.length;
+		await configChanged();
+		await settle();
+		expect(requested).toEqual([]);
+		expect(calls.slice(before).map((call) => call.cmd)).not.toContain('weather_invalidate');
+
+		// Otra ciudad: se vence y se pide en las coordenadas nuevas.
+		setPlace(rosario);
+		const mark = calls.length;
+		await configChanged();
+		await settle();
+		expect(calls.slice(mark).map((call) => call.cmd)).toContain('weather_invalidate');
+		expect(requested).toEqual([forecastUrl({ lat: rosario.latitude, lon: rosario.longitude })]);
+		const store = calls.slice(mark).find((call) => call.cmd === 'weather_store');
+		expect(store?.args.lugar).toBeNull();
+	});
+
+	test('al volver a automática vence, vuelve a las coordenadas de Rust y las guarda', async () => {
+		// Viene de Rosario elegida (prueba anterior).
+		handlers[readConfig] = () =>
+			JSON.stringify({ weather: { place: { name: '', latitude: 0, longitude: 0 } } });
+		requested.length = 0;
+		const mark = calls.length;
+
+		await configChanged();
+		await settle();
+
+		expect(calls.slice(mark).map((call) => call.cmd)).toContain('weather_invalidate');
+		expect(requested).toEqual([forecastUrl(cached)]);
+		const store = calls.slice(mark).find((call) => call.cmd === 'weather_store');
+		expect(store?.args.lugar).toEqual(cached);
+	});
+
+	test('si la ciudad cambia con un pedido en vuelo, no publica el viejo y vuelve a pedir en la nueva', async () => {
+		// La base: se elige Córdoba (viene de automática) y se pide en ella.
+		resetCache();
+		setPlace(cordoba);
+		await configChanged();
+		await settle();
+		// Se vence el cache (diez minutos después) para que el próximo pedido salga.
+		resetCache();
+		requested.length = 0;
+		const stale = { ...saved, current: { temperature_2m: 77, is_day: 1, weather_code: 0 } };
+		const fresh = { ...saved, current: { temperature_2m: 31, is_day: 1, weather_code: 0 } };
+		let finish: (response: Response) => void = () => {};
+		const hung = new Promise<Response>((done) => {
+			finish = done;
+		});
+		let first = true;
+		respond = async () => {
+			if (!first) return new Response(JSON.stringify(fresh));
+			first = false;
+			return hung;
+		};
+		const mark = calls.length;
+
+		const inFlight = weather.refresh();
+		await settle();
+		expect(requested).toEqual([forecastUrl({ lat: cordoba.latitude, lon: cordoba.longitude })]);
+
+		// Con el pedido colgado, la persona elige Rosario.
+		setPlace(rosario);
+		await configChanged();
+		await settle();
+		expect(requested).toHaveLength(1);
+
+		finish(new Response(JSON.stringify(stale)));
+		await inFlight;
+		await settle();
+
+		expect(requested).toEqual([
+			forecastUrl({ lat: cordoba.latitude, lon: cordoba.longitude }),
+			forecastUrl({ lat: rosario.latitude, lon: rosario.longitude }),
+		]);
+		const run = calls.slice(mark);
+		const stores = run.filter((call) => call.cmd === 'weather_store');
+		expect(stores).toHaveLength(1);
+		expect(stores[0]?.args.datos).toEqual(fresh);
+		expect(weather.current.value?.temperature_2m).toBe(31);
+		expect(run.map((call) => call.cmd)).toContain('weather_release');
+	});
+
+	test('con una ciudad elegida y la configuración ilegible, no pide la ubicación automática y suelta el turno', async () => {
+		resetCache();
+		setPlace(cordoba);
+		await weather.refresh(); // la ciudad elegida ya está en uso
+		resetCache(); // vence: el próximo pedido saldría
+		handlers[readConfig] = () => {
+			throw new Error('sin config-manager');
+		};
+		const shown = weather.current.value;
+		const mark = calls.length;
+
+		await weather.refresh();
+
+		expect(requested).toEqual([]);
+		const run = calls.slice(mark).map((call) => call.cmd);
+		expect(run).toContain('weather_release');
+		expect(run).not.toContain('weather_store');
+		expect(weather.current.value).toBe(shown);
+	});
+
+	test('si el config-changed no puede leer la configuración, no vence ni vuelve a pedir', async () => {
+		resetCache();
+		handlers[readConfig] = () => {
+			throw new Error('sin config-manager');
+		};
+		const mark = calls.length;
+
+		await configChanged();
+		await settle();
+
+		expect(requested).toEqual([]);
+		expect(calls.slice(mark).map((call) => call.cmd)).not.toContain('weather_invalidate');
+
+		// Y la base no se tocó: con la lectura de vuelta y la misma ciudad, no hay cambio.
+		setPlace(cordoba);
+		await configChanged();
+		await settle();
+		expect(requested).toEqual([]);
 	});
 });

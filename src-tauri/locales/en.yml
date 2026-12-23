@@ -607,8 +607,21 @@ components:
     feelsLike: Feels like
     previousDay: Previous day
     nextDay: Next day
+    choosePlace: Choose city
     max: "High {0}"
     min: "Low {0}"
+  WeatherPlacePicker:
+    title: Weather city
+    close: Close
+    placeholder: Search for a city…
+    automatic: Automatic location
+    automaticNote: Based on the time zone
+    chosen: Chosen city
+    useAutomatic: Use automatic
+    searching: Searching…
+    failed: Could not search for the city
+    noResults: No results
+    saveFailed: Could not save the city; try again
   useNetworkState:
     connectedTo: Connected to {0} {1}
     disconnected: Disconnected
