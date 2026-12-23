@@ -94,7 +94,9 @@ export function parseCityResults(json: unknown): CityResult[] {
 		const admin1 = nonEmpty(item.admin1);
 		const label = [name, admin1, country].filter(Boolean).join(', ');
 		const id =
-			item.id !== undefined && item.id !== null ? String(item.id) : `${latitude},${longitude}`;
+			typeof item.id === 'string' || typeof item.id === 'number'
+				? String(item.id)
+				: `${latitude},${longitude}`;
 
 		parsed.push({ id, name, latitude, longitude, country, admin1, label });
 	}

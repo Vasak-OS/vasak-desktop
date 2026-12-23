@@ -48,9 +48,10 @@ async function backToAutomatic(): Promise<void> {
 </script>
 
 <template>
-  <div
+  <!-- Un panel con nombre (no un `dialog`: no atrapa el foco ni es modal, es una
+       capa de búsqueda dentro del widget). -->
+  <section
     class="absolute inset-0 z-10 flex min-h-0 flex-col gap-[2cqmin] rounded-corner-l border border-ui-line bg-ui-surface p-[3cqmin]"
-    role="dialog"
     :aria-label="t('components.WeatherPlacePicker.title')"
   >
     <!-- Encabezado: título y cerrar. -->
@@ -122,5 +123,5 @@ async function backToAutomatic(): Promise<void> {
         />
       </div>
     </div>
-  </div>
+  </section>
 </template>

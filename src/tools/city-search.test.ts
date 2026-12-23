@@ -98,6 +98,19 @@ describe('la lectura de los resultados de la búsqueda', () => {
 		expect(place?.id).toBe('-10.5,20.25');
 	});
 
+	test('un id que no es texto ni número (objeto, booleano) se ignora y el id son las coordenadas', () => {
+		const places = parseCityResults({
+			results: [
+				{ id: { raro: true }, name: 'Objeto', latitude: 1.5, longitude: 2.5 },
+				{ id: true, name: 'Booleano', latitude: -3, longitude: 4 },
+				{ id: 'abc', name: 'Texto', latitude: 5, longitude: 6 },
+			],
+		});
+
+		expect(places.map((place) => place.id)).toEqual(['1.5,2.5', '-3,4', 'abc']);
+		expect(places.some((place) => place.id.includes('[object'))).toBe(false);
+	});
+
 	test('descarta las entradas sin nombre o sin coordenadas finitas, y conserva las buenas', () => {
 		const places = parseCityResults({
 			results: [
