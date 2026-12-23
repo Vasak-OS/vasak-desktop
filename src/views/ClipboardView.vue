@@ -24,12 +24,14 @@ import { computed, ref } from 'vue';
 import ClipboardPreview from '@/components/clipboard/ClipboardPreview.vue';
 import {
 	clipboardClear,
+	clipboardDelete,
 	clipboardHistory,
 	clipboardPick,
+	clipboardSetPinned,
 	hideClipboard,
 } from '@/services/clipboard.service';
 import { type ClipboardEntry, filterEntries } from '@/tools/clipboard-filter';
-import { groupByDay } from '@/tools/clipboard-groups';
+import { groupClipboard } from '@/tools/clipboard-groups';
 import { describe } from '@/tools/clipboard-kind';
 import { useSharedEvent } from '@/tools/event.bus';
 import { logError } from '@/utils/logger';
@@ -40,6 +42,16 @@ const entries = ref<ClipboardEntry[]>([]);
 const filter = ref('');
 
 const isEmpty = computed(() => entries.value.length === 0);
+// Las entradas con una operación de fijar/soltar en curso: se ignora un segundo
+// clic y el botón se deshabilita mientras tanto, para que dos clics seguidos no
+// manden el mismo valor y el segundo se pierda sin que se note.
+const pinning = ref(new Set<number>());
+// Si se borró algo esta sesión: la tumba del backend puede seguir con texto
+// aunque la lista quede vacía, y «limpiar» también la vacía. Mientras haya
+// tumba, el botón de limpiar sigue a mano aun con el historial vacío, así se
+// puede resetear sin tener que copiar algo antes. La superposición se esconde,
+// no se destruye, así que el estado vive mientras dure la sesión.
+const hasHidden = ref(false);
 // El instante con que se agrupa. `Date.now()` no es reactivo, así que se guarda
 // en un ref y se vuelve a muestrear en cada apertura (`window-shown`): la
 // superposición se esconde y se vuelve a mostrar, no se destruye, y en cada
@@ -51,7 +63,7 @@ const now = ref(Date.now());
 // para la vista previa. El agrupado es puro y toma «ahora» como parámetro para
 // probar los bordes de la medianoche sin el reloj.
 const groups = computed(() =>
-	groupByDay(filterEntries(entries.value, filter.value), now.value).map((group) => ({
+	groupClipboard(filterEntries(entries.value, filter.value), now.value).map((group) => ({
 		bucket: group.bucket,
 		entries: group.entries.map(describe),
 	}))
@@ -75,10 +87,53 @@ async function pick(id: number): Promise<void> {
 	await hideClipboard();
 }
 
+// Fijar/soltar no cierra la superposición: la persona sigue administrando.
+//
+// Se serializa por entrada: mientras haya una operación en curso para esa fila
+// se ignora otro clic (y el botón queda deshabilitado), porque el valor pedido
+// se calcula antes de esperar al backend y dos clics seguidos mandarían el mismo.
+//
+// Soltar puede podar: al quitar la exención, el backend descarta las no fijadas
+// que sobren del tope (`store::set_pinned`), y la que se soltó puede ser una de
+// ellas. Por eso al soltar se re-lee el historial del backend en vez de confiar
+// en el estado local, así no queda una fila fantasma seleccionable que, al
+// elegirla, falle y cierre. Fijar nunca poda, así que ahí alcanza el cambio local.
+async function togglePin(entry: ClipboardEntry): Promise<void> {
+	if (pinning.value.has(entry.id)) return;
+	const pinned = !entry.pinned;
+	pinning.value.add(entry.id);
+	try {
+		await clipboardSetPinned(entry.id, pinned);
+		if (pinned) {
+			const target = entries.value.find((candidate) => candidate.id === entry.id);
+			if (target) target.pinned = pinned;
+		} else {
+			await refresh();
+		}
+	} catch (error) {
+		logError('[clipboard] no se pudo fijar o soltar la entrada', error);
+	} finally {
+		pinning.value.delete(entry.id);
+	}
+}
+
+// Borrar tampoco cierra: se saca de la lista local (borrar no poda otra entrada)
+// y el backend la entierra para que no reaparezca si la fuente la reofrece.
+async function remove(entry: ClipboardEntry): Promise<void> {
+	try {
+		await clipboardDelete(entry.id);
+		entries.value = entries.value.filter((candidate) => candidate.id !== entry.id);
+		hasHidden.value = true;
+	} catch (error) {
+		logError('[clipboard] no se pudo borrar la entrada', error);
+	}
+}
+
 async function clearAll(): Promise<void> {
 	try {
 		await clipboardClear();
 		entries.value = [];
+		hasHidden.value = false;
 	} catch (error) {
 		logError('[clipboard] no se pudo limpiar el historial', error);
 	}
@@ -105,7 +160,7 @@ useSharedEvent('window-shown', () => {
         autofocus
         class="min-w-0 grow" />
       <button
-        v-if="!isEmpty"
+        v-if="!isEmpty || hasHidden"
         type="button"
         class="shrink-0 rounded-corner-l border border-ui-line p-2"
         :title="t('views.clipboard.clear')"
@@ -138,6 +193,33 @@ useSharedEvent('window-shown', () => {
           @click="pick(entry.id)"
         >
           <ClipboardPreview :entry="entry" />
+          <template #trailing>
+            <div class="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                class="shrink-0 rounded-corner-s p-1 hover:bg-ui-hover disabled:opacity-50"
+                :class="entry.pinned ? 'text-primary' : 'text-tx-muted'"
+                :title="entry.pinned ? t('views.clipboard.unpin') : t('views.clipboard.pin')"
+                :aria-label="entry.pinned ? t('views.clipboard.unpin') : t('views.clipboard.pin')"
+                :aria-pressed="entry.pinned === true"
+                :disabled="pinning.has(entry.id)"
+                data-pin
+                @click.stop="togglePin(entry)"
+              >
+                <ThemeIcon name="view-pin-symbolic" type="symbol" :size="16" alt="" />
+              </button>
+              <button
+                type="button"
+                class="shrink-0 rounded-corner-s p-1 text-tx-muted hover:bg-ui-hover"
+                :title="t('views.clipboard.delete')"
+                :aria-label="t('views.clipboard.delete')"
+                data-delete
+                @click.stop="remove(entry)"
+              >
+                <ThemeIcon name="window-close-symbolic" type="symbol" :size="16" alt="" />
+              </button>
+            </div>
+          </template>
         </ListRow>
       </section>
     </div>

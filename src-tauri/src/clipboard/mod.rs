@@ -44,6 +44,28 @@ pub fn clipboard_pick(id: u64) -> Result<(), String> {
     }
 }
 
+/// Fija o suelta la entrada `id`. Una entrada fijada no se poda por el tope
+/// (vasak-desktop#348).
+#[tauri::command]
+pub fn clipboard_set_pinned(id: u64, pinned: bool) -> Result<(), String> {
+    if store::set_pin(id, pinned) {
+        Ok(())
+    } else {
+        Err(format!("no existe la entrada {id}"))
+    }
+}
+
+/// Borra la entrada `id` del historial y la entierra: no reaparece si la fuente
+/// la reofrece mientras dure la sesión (vasak-desktop#348).
+#[tauri::command]
+pub fn clipboard_delete(id: u64) -> Result<(), String> {
+    if store::forget(id) {
+        Ok(())
+    } else {
+        Err(format!("no existe la entrada {id}"))
+    }
+}
+
 /// Vacía el historial. No toca el portapapeles vivo, sólo lo recordado.
 #[tauri::command]
 pub fn clipboard_clear() {
@@ -53,11 +75,21 @@ pub fn clipboard_clear() {
 #[cfg(test)]
 mod command_tests {
     use super::*;
+    use std::sync::Mutex;
 
-    /// Un solo test: el historial es global, así que se ejerce en serie acá en vez
-    /// de en varios tests que correrían en paralelo pisándose.
+    /// El historial es global: los tests que lo tocan toman este candado para
+    /// correr en serie en vez de pisarse en paralelo.
+    static SERIE: Mutex<()> = Mutex::new(());
+
+    fn en_serie() -> std::sync::MutexGuard<'static, ()> {
+        SERIE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     fn leer_elegir_y_limpiar_el_historial() {
+        let _serie = en_serie();
         store::clear();
         assert!(clipboard_history().is_empty());
 
@@ -84,6 +116,74 @@ mod command_tests {
 
         clipboard_clear();
         assert!(clipboard_history().is_empty());
+    }
+
+    fn id_de(texto: &str) -> u64 {
+        clipboard_history()
+            .iter()
+            .find(|entry| entry.text == texto)
+            .expect("la entrada está")
+            .id
+    }
+
+    #[test]
+    fn fijar_y_soltar_por_comando_y_error_si_no_existe() {
+        let _serie = en_serie();
+        store::clear();
+        store::remember("alfa".into());
+        store::remember("beta".into());
+        let alfa = id_de("alfa");
+
+        assert!(clipboard_set_pinned(alfa, true).is_ok());
+        assert!(
+            clipboard_history()
+                .iter()
+                .find(|e| e.id == alfa)
+                .unwrap()
+                .pinned
+        );
+        // No la reordena: «beta» sigue al frente.
+        assert_eq!(clipboard_history()[0].text, "beta");
+
+        assert!(clipboard_set_pinned(alfa, false).is_ok());
+        assert!(
+            !clipboard_history()
+                .iter()
+                .find(|e| e.id == alfa)
+                .unwrap()
+                .pinned
+        );
+
+        let error = clipboard_set_pinned(999_999, true).unwrap_err();
+        assert!(error.contains("999999"));
+        store::clear();
+    }
+
+    #[test]
+    fn borrar_por_comando_entierra_el_texto_hasta_vaciar_el_historial() {
+        let _serie = en_serie();
+        store::clear();
+        store::remember("alfa".into());
+        store::remember("beta".into());
+        let alfa = id_de("alfa");
+        clipboard_set_pinned(alfa, true).unwrap();
+
+        // Se puede borrar una fijada; ya no está.
+        assert!(clipboard_delete(alfa).is_ok());
+        assert_eq!(clipboard_history().len(), 1);
+        // Borrar dos veces, o un id que no existe: error.
+        assert!(clipboard_delete(alfa).is_err());
+        assert!(clipboard_delete(999_999).is_err());
+
+        // La fuente reofrece el texto borrado: no reaparece.
+        store::remember("alfa".into());
+        assert!(!clipboard_history().iter().any(|e| e.text == "alfa"));
+
+        // Vaciar el historial también olvida la tumba.
+        clipboard_clear();
+        store::remember("alfa".into());
+        assert!(clipboard_history().iter().any(|e| e.text == "alfa"));
+        store::clear();
     }
 }
 

@@ -20,7 +20,13 @@ const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
 type Internals = { invoke: (cmd: string, args: unknown) => Promise<unknown> };
 
 /** Lo que el backend de mentira tiene en el historial. La prueba lo cambia. */
-let history: Array<{ id: number; text: string; created?: number }> = [];
+let history: Array<{ id: number; text: string; created?: number; pinned?: boolean }> = [];
+
+/** Ids que el backend de mentira poda al soltarlos (simula el tope al perder la exención). */
+let prunedOnUnpin = new Set<number>();
+
+/** Si está puesta, `clipboard_set_pinned` espera a que la prueba la resuelva. */
+let holdSetPinned: Promise<void> | null = null;
 
 const settle = async () => {
 	for (let i = 0; i < 6; i++) await nextTick();
@@ -37,7 +43,24 @@ beforeAll(async () => {
 	internals.invoke = async (cmd, args) => {
 		if (cmd === 'clipboard_history') {
 			tauriCalls.push({ cmd, args });
-			return history;
+			return history.map((entry) => ({ ...entry }));
+		}
+		// El backend de mentira tiene estado: fijar, soltar y borrar cambian `history`,
+		// así un `clipboard_history` posterior refleja lo que de verdad pasó.
+		if (cmd === 'clipboard_set_pinned') {
+			tauriCalls.push({ cmd, args });
+			if (holdSetPinned) await holdSetPinned;
+			const { id, pinned } = args as { id: number; pinned: boolean };
+			const target = history.find((entry) => entry.id === id);
+			if (target) target.pinned = pinned;
+			if (!pinned && prunedOnUnpin.has(id)) history = history.filter((entry) => entry.id !== id);
+			return undefined;
+		}
+		if (cmd === 'clipboard_delete') {
+			tauriCalls.push({ cmd, args });
+			const { id } = args as { id: number };
+			history = history.filter((entry) => entry.id !== id);
+			return undefined;
 		}
 		return original(cmd, args);
 	};
@@ -49,6 +72,8 @@ afterEach(() => {
 	logged.length = 0;
 	shownHandlers.length = 0;
 	history = [];
+	prunedOnUnpin = new Set();
+	holdSetPinned = null;
 	document.body.innerHTML = '';
 });
 
@@ -180,6 +205,187 @@ describe('elegir una entrada', () => {
 	});
 });
 
+describe('fijar y borrar una entrada (vasak-desktop#348)', () => {
+	test('fijar invoca clipboard_set_pinned con el id y no elige ni cierra', async () => {
+		history = [{ id: 7, text: 'para fijar' }];
+		const view = await mountView();
+
+		await view.find('[data-pin]').trigger('click');
+		await settle();
+
+		const call = tauriCalls.find((c) => c.cmd === 'clipboard_set_pinned');
+		expect(call?.args).toEqual({ id: 7, pinned: true });
+		expect(commands()).not.toContain('clipboard_pick');
+		expect(commands()).not.toContain('hide_clipboard');
+		view.unmount();
+	});
+
+	test('fijar mueve la fila a la sección de fijadas, arriba de los días', async () => {
+		history = [
+			{ id: 2, text: 'segunda', created: Date.now() },
+			{ id: 1, text: 'primera', created: Date.now() },
+		];
+		const view = await mountView();
+
+		await view.findAll('[data-pin]')[1].trigger('click');
+		await settle();
+
+		expect(view.findAll('[data-group]').map((g) => g.attributes('data-bucket'))).toEqual(['pinned', 'today']);
+		const rowTexts = (bucket: string) =>
+			view.find(`[data-bucket="${bucket}"]`).findAll('[role="button"]').map((r) => r.text());
+		expect(rowTexts('pinned')).toEqual(['primera']);
+		expect(rowTexts('today')).toEqual(['segunda']);
+		view.unmount();
+	});
+
+	test('las fijadas se muestran bajo el encabezado de su sección, no en su día', async () => {
+		history = [
+			{ id: 3, text: 'de hoy', created: Date.now() },
+			{ id: 2, text: 'fijada vieja', created: 1, pinned: true },
+		];
+		const view = await mountView();
+
+		const groups = view.findAll('[data-group]');
+		expect(groups.map((g) => g.attributes('data-bucket'))).toEqual(['pinned', 'today']);
+		expect(groups[0].find('h2').exists()).toBe(true);
+		expect(groups[0].findAll('[role="button"]').map((r) => r.text())).toEqual(['fijada vieja']);
+		expect(groups[1].findAll('[role="button"]').map((r) => r.text())).toEqual(['de hoy']);
+		view.unmount();
+	});
+
+	test('soltar una fijada invoca clipboard_set_pinned con pinned en falso', async () => {
+		history = [{ id: 9, text: 'ya fijada', created: Date.now(), pinned: true }];
+		const view = await mountView();
+
+		expect(view.find('[data-pin]').attributes('aria-pressed')).toBe('true');
+		await view.find('[data-pin]').trigger('click');
+		await settle();
+
+		const call = tauriCalls.find((c) => c.cmd === 'clipboard_set_pinned');
+		expect(call?.args).toEqual({ id: 9, pinned: false });
+		expect(view.findAll('[data-group]').map((g) => g.attributes('data-bucket'))).toEqual(['today']);
+		view.unmount();
+	});
+
+	test('soltar una fijada que el backend poda la saca de la lista, sin fila fantasma', async () => {
+		history = [
+			{ id: 2, text: 'de hoy', created: Date.now() },
+			{ id: 1, text: 'fijada vieja', created: 1, pinned: true },
+		];
+		// Al perder la exención, el tope del backend descarta justo esa entrada.
+		prunedOnUnpin = new Set([1]);
+		const view = await mountView();
+		expect(rows(view)).toHaveLength(2);
+
+		await view.find('[data-pin]').trigger('click');
+		await settle();
+
+		expect(tauriCalls.find((c) => c.cmd === 'clipboard_set_pinned')?.args).toEqual({ id: 1, pinned: false });
+		expect(rows(view).map((r) => r.text())).toEqual(['de hoy']);
+		expect(view.text()).not.toContain('fijada vieja');
+		view.unmount();
+	});
+
+	test('dos clics seguidos en fijar mandan una sola orden y el botón queda deshabilitado mientras tanto', async () => {
+		history = [{ id: 5, text: 'una', created: Date.now() }];
+		let release: () => void = () => {};
+		holdSetPinned = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const view = await mountView();
+		const pin = view.find('[data-pin]');
+
+		await pin.trigger('click');
+		await settle();
+		expect(pin.attributes('disabled')).toBeDefined();
+		await pin.trigger('click');
+		await settle();
+		expect(tauriCalls.filter((c) => c.cmd === 'clipboard_set_pinned')).toHaveLength(1);
+
+		release();
+		await settle();
+		expect(view.find('[data-pin]').attributes('disabled')).toBeUndefined();
+		expect(tauriCalls.filter((c) => c.cmd === 'clipboard_set_pinned')).toHaveLength(1);
+		expect(view.find('[data-bucket="pinned"]').exists()).toBe(true);
+		view.unmount();
+	});
+
+	test('borrar la última fila deja a mano «limpiar» para vaciar también la tumba', async () => {
+		history = [{ id: 1, text: 'la única' }];
+		const view = await mountView();
+
+		await view.find('[data-delete]').trigger('click');
+		await settle();
+		expect(rows(view)).toHaveLength(0);
+		expect(view.find('[data-clear]').exists()).toBe(true);
+
+		await view.find('[data-clear]').trigger('click');
+		await settle();
+		expect(commands()).toContain('clipboard_clear');
+		// Ya sin tumba ni historial, no hay nada que limpiar.
+		expect(view.find('[data-clear]').exists()).toBe(false);
+		view.unmount();
+	});
+
+	test('borrar invoca clipboard_delete, saca la fila y no elige ni cierra', async () => {
+		history = [
+			{ id: 2, text: 'queda' },
+			{ id: 1, text: 'se va' },
+		];
+		const view = await mountView();
+
+		await view.findAll('[data-delete]')[1].trigger('click');
+		await settle();
+
+		const call = tauriCalls.find((c) => c.cmd === 'clipboard_delete');
+		expect(call?.args).toEqual({ id: 1 });
+		expect(commands()).not.toContain('clipboard_pick');
+		expect(commands()).not.toContain('hide_clipboard');
+		expect(rows(view).map((r) => r.text())).toEqual(['queda']);
+		view.unmount();
+	});
+
+	test('si el backend falla al borrar, la fila queda y se registra el error', async () => {
+		history = [{ id: 1, text: 'sigue' }];
+		const internals = (globalThis as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+		const previous = internals.invoke;
+		internals.invoke = async (cmd, args) => {
+			if (cmd === 'clipboard_delete') throw new Error('no existe la entrada 1');
+			return previous(cmd, args);
+		};
+		try {
+			const view = await mountView();
+			await view.find('[data-delete]').trigger('click');
+			await settle();
+			expect(rows(view)).toHaveLength(1);
+			expect(logged.length).toBeGreaterThan(0);
+			view.unmount();
+		} finally {
+			internals.invoke = previous;
+		}
+	});
+
+	test('si el backend falla al fijar, la fila no cambia de sección', async () => {
+		history = [{ id: 1, text: 'sigue', created: Date.now() }];
+		const internals = (globalThis as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+		const previous = internals.invoke;
+		internals.invoke = async (cmd, args) => {
+			if (cmd === 'clipboard_set_pinned') throw new Error('no existe la entrada 1');
+			return previous(cmd, args);
+		};
+		try {
+			const view = await mountView();
+			await view.find('[data-pin]').trigger('click');
+			await settle();
+			expect(view.findAll('[data-group]').map((g) => g.attributes('data-bucket'))).toEqual(['today']);
+			expect(logged.length).toBeGreaterThan(0);
+			view.unmount();
+		} finally {
+			internals.invoke = previous;
+		}
+	});
+});
+
 describe('limpiar el historial', () => {
 	test('pide el borrado y vacía la vista', async () => {
 		history = [{ id: 1, text: 'algo' }];
@@ -203,6 +409,8 @@ describe('el backend y los textos', () => {
 			'clipboard::clipboard_history',
 			'clipboard::clipboard_pick',
 			'clipboard::clipboard_clear',
+			'clipboard::clipboard_set_pinned',
+			'clipboard::clipboard_delete',
 		]) {
 			expect(lib, command).toContain(command);
 		}
@@ -222,6 +430,11 @@ describe('el backend y los textos', () => {
 			expect(parsed.views.clipboard.search, locale).toBeString();
 			expect(parsed.views.clipboard.clear, locale).toBeString();
 			expect(parsed.views.clipboard.empty, locale).toBeString();
+			for (const key of ['pin', 'unpin', 'delete']) {
+				expect(parsed.views.clipboard[key], `${locale}.${key}`).toBeString();
+			}
+			const groups = (parsed.views.clipboard as unknown as { groups: Record<string, string> }).groups;
+			expect(groups.pinned, locale).toBeString();
 		}
 	});
 });

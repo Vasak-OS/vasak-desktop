@@ -8,6 +8,11 @@ export interface ClipboardEntry {
 	 * degrade sin romper (el agrupado por día la trata como «Antes»).
 	 */
 	created?: number;
+	/**
+	 * Si la entrada está fijada (vasak-desktop#348). El backend siempre lo manda;
+	 * es opcional para que una entrada sin el campo degrade a no fijada sin romper.
+	 */
+	pinned?: boolean;
 }
 
 /**

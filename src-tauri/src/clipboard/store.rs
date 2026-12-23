@@ -7,7 +7,7 @@
 //! (`watcher.rs`) y lo leen los comandos. **Nunca toca el disco** (vasak-desktop#217,
 //! v1): al cerrar la sesión el proceso muere y con él el historial.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{LazyLock, Mutex};
 
 use serde::Serialize;
@@ -35,19 +35,29 @@ pub const TEXT_MIMES: [&str; 4] = [
     "STRING",
 ];
 
-/// Una entrada del historial: el texto, un id estable mientras viva y cuándo
-/// entró al portapapeles.
+/// Una entrada del historial: el texto, un id estable mientras viva, cuándo
+/// entró al portapapeles y si está fijada.
 ///
 /// `created` es el instante —milisegundos desde la época— en que la entrada se
 /// guardó o volvió a copiarse. El anillo siempre pone al frente lo que acaba de
 /// entrar (ver [`insert`]), así que la lista va de lo más reciente a lo más
 /// viejo; `created` acompaña ese orden salvo que el reloj del sistema retroceda,
 /// caso que el agrupado por día de la vista tolera (vasak-desktop#349).
+///
+/// `pinned` marca las entradas fijadas (vasak-desktop#348): las exime del podado
+/// por tope —nunca se descartan para hacer lugar—, pero no las reordena. Es
+/// estado de uso de la entrada, no configuración de la persona, así que vive con
+/// el historial (acá, en memoria), no en vasak-settings. Como quedan exentas del
+/// tope, el anillo puede crecer más allá de `CAPACITY` con fijadas; no se les
+/// pone un límite propio porque recortarlas en silencio sería descartar lo que la
+/// persona eligió conservar. Lo acota el uso: sólo se fija lo que ya está en el
+/// historial, un fijado por copia distinta, a mano.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Entry {
     pub id: u64,
     pub text: String,
     pub created: u64,
+    pub pinned: bool,
 }
 
 /// Si la oferta hay que descartarla entera **antes** de guardarla.
@@ -121,10 +131,74 @@ pub fn insert(
         id: *next_id,
         text,
         created: now,
+        pinned: false,
     });
-    while ring.len() > cap {
-        ring.pop_back();
+    prune(ring, cap);
+    true
+}
+
+/// Descarta las entradas **no fijadas** más viejas hasta que queden `cap` o
+/// menos. Las fijadas no cuentan para el tope ni se descartan nunca
+/// (vasak-desktop#348): el tope acota el historial corriente, no lo que la
+/// persona eligió conservar. Con sólo entradas no fijadas se comporta igual que
+/// recortar la cola.
+pub fn prune(ring: &mut VecDeque<Entry>, cap: usize) {
+    while ring.iter().filter(|entry| !entry.pinned).count() > cap {
+        let Some(oldest) = ring.iter().rposition(|entry| !entry.pinned) else {
+            break;
+        };
+        ring.remove(oldest);
     }
+}
+
+/// Guarda `text` salvo que esté en la tumba. Devuelve si el anillo cambió.
+///
+/// La tumba (vasak-desktop#348) son los textos que la persona borró a mano: no
+/// vuelven a entrar aunque la app dueña reofrezca la misma selección —lo que
+/// pasaría, porque borrar una entrada no cambia lo que está vivo en el
+/// portapapeles—. Así un borrado no se deshace solo al instante. Todo lo demás
+/// se delega en [`insert`].
+pub fn admit(
+    ring: &mut VecDeque<Entry>,
+    hidden: &HashSet<String>,
+    text: String,
+    cap: usize,
+    next_id: &mut u64,
+    now: u64,
+) -> bool {
+    if hidden.contains(&text) {
+        return false;
+    }
+    insert(ring, text, cap, next_id, now)
+}
+
+/// Fija o suelta la entrada `id`. Devuelve si existía.
+///
+/// No la reordena: una entrada fijada conserva su lugar por fecha, sólo queda
+/// exenta del podado. Al soltarla se vuelve a aplicar el tope, por si quedó una
+/// no fijada de más al perder la exención.
+pub fn set_pinned(ring: &mut VecDeque<Entry>, id: u64, pinned: bool, cap: usize) -> bool {
+    let Some(entry) = ring.iter_mut().find(|entry| entry.id == id) else {
+        return false;
+    };
+    entry.pinned = pinned;
+    if !pinned {
+        prune(ring, cap);
+    }
+    true
+}
+
+/// Borra la entrada `id` del anillo y entierra su texto en la tumba `hidden`,
+/// para que no reaparezca si la fuente lo reofrece. Devuelve si existía. Vale
+/// también para una entrada fijada: borrar a mano manda sobre el fijado.
+pub fn remove(ring: &mut VecDeque<Entry>, hidden: &mut HashSet<String>, id: u64) -> bool {
+    let Some(position) = ring.iter().position(|entry| entry.id == id) else {
+        return false;
+    };
+    let entry = ring
+        .remove(position)
+        .expect("la posición acaba de encontrarse");
+    hidden.insert(entry.text);
     true
 }
 
@@ -133,12 +207,25 @@ pub fn insert(
 struct Store {
     ring: VecDeque<Entry>,
     next_id: u64,
+    /// Los textos que la persona borró a mano: no se vuelven a guardar mientras
+    /// dure la sesión (vasak-desktop#348). Vive en memoria con el historial, que
+    /// tampoco toca el disco (vasak-desktop#217).
+    ///
+    /// A diferencia del anillo, esta tumba **no tiene tope**: cada borrado de un
+    /// texto distinto guarda su texto completo hasta `clear()` o el cierre de la
+    /// sesión. Es a propósito: ponerle un tope y descartar los más viejos dejaría
+    /// resucitar lo que la persona borró, que es justo lo que la tumba evita. El
+    /// crecimiento lo acota el uso —un borrado por texto distinto, a mano—, no un
+    /// límite. Es texto en claro de un borrado que sigue en RAM: aceptable porque
+    /// todo el historial ya lo es, y se va con la sesión.
+    hidden: HashSet<String>,
 }
 
 static STORE: LazyLock<Mutex<Store>> = LazyLock::new(|| {
     Mutex::new(Store {
         ring: VecDeque::new(),
         next_id: 0,
+        hidden: HashSet::new(),
     })
 });
 
@@ -168,13 +255,28 @@ fn now_ms() -> u64 {
 pub fn remember(text: String) {
     let mut guard = lock();
     let store = &mut *guard;
-    insert(
+    admit(
         &mut store.ring,
+        &store.hidden,
         text,
         CAPACITY,
         &mut store.next_id,
         now_ms(),
     );
+}
+
+/// Fija o suelta la entrada `id`. Devuelve si existía.
+pub fn set_pin(id: u64, pinned: bool) -> bool {
+    let mut guard = lock();
+    set_pinned(&mut guard.ring, id, pinned, CAPACITY)
+}
+
+/// Borra la entrada `id` y la entierra para que no reaparezca si la fuente la
+/// reofrece. Devuelve si existía.
+pub fn forget(id: u64) -> bool {
+    let mut guard = lock();
+    let store = &mut *guard;
+    remove(&mut store.ring, &mut store.hidden, id)
 }
 
 /// Una copia del historial, de la más reciente a la más vieja.
@@ -191,9 +293,13 @@ pub fn text_of(id: u64) -> Option<String> {
         .map(|entry| entry.text.clone())
 }
 
-/// Vacía el historial. No toca el portapapeles vivo, sólo lo recordado.
+/// Vacía el historial, fijados y tumba incluidos. No toca el portapapeles vivo,
+/// sólo lo recordado: limpiar todo es un borrón de la sesión, así que también
+/// se olvida qué se había enterrado.
 pub fn clear() {
-    lock().ring.clear();
+    let mut guard = lock();
+    guard.ring.clear();
+    guard.hidden.clear();
 }
 
 #[cfg(test)]
@@ -354,5 +460,226 @@ mod tests {
         }
         let fechas: Vec<u64> = ring.iter().map(|e| e.created).collect();
         assert_eq!(fechas, vec![40, 30, 20]);
+    }
+
+    // ── Fijar, borrar y la tumba (vasak-desktop#348) ───────────────────────────
+
+    fn ids(ring: &VecDeque<Entry>) -> Vec<u64> {
+        ring.iter().map(|e| e.id).collect()
+    }
+
+    fn id_de(ring: &VecDeque<Entry>, texto: &str) -> u64 {
+        ring.iter().find(|e| e.text == texto).expect("está").id
+    }
+
+    #[test]
+    fn las_entradas_nuevas_entran_sin_fijar() {
+        let mut ring = VecDeque::new();
+        let mut id = 0;
+        insert(&mut ring, "uno".into(), 25, &mut id, 0);
+        assert!(!ring.front().unwrap().pinned);
+    }
+
+    #[test]
+    fn una_fijada_vieja_sobrevive_al_tope_y_las_demas_se_acotan() {
+        let mut ring = VecDeque::new();
+        let mut id = 0;
+        insert(&mut ring, "fijada".into(), CAPACITY, &mut id, 0);
+        let fijada = id_de(&ring, "fijada");
+        assert!(set_pinned(&mut ring, fijada, true, CAPACITY));
+
+        // Muy por encima del tope: la fijada es la más vieja de todas.
+        for n in 0..(CAPACITY * 2) {
+            insert(&mut ring, format!("texto {n}"), CAPACITY, &mut id, 0);
+        }
+
+        assert!(ring.iter().any(|e| e.id == fijada && e.pinned));
+        let sin_fijar = ring.iter().filter(|e| !e.pinned).count();
+        assert_eq!(sin_fijar, CAPACITY);
+        assert_eq!(ring.len(), CAPACITY + 1);
+        // Lo descartado es lo no fijado más viejo.
+        assert!(!ring.iter().any(|e| e.text == "texto 0"));
+        assert_eq!(
+            ring.front().unwrap().text,
+            format!("texto {}", CAPACITY * 2 - 1)
+        );
+    }
+
+    #[test]
+    fn las_fijadas_no_cuentan_para_el_tope() {
+        let mut ring = VecDeque::new();
+        let mut id = 0;
+        for n in 0..3 {
+            insert(&mut ring, format!("fijada {n}"), 2, &mut id, 0);
+            let nueva = ring.front().unwrap().id;
+            set_pinned(&mut ring, nueva, true, 2);
+        }
+        // Tres fijadas con tope 2: ninguna se descarta.
+        assert_eq!(ring.len(), 3);
+        insert(&mut ring, "a".into(), 2, &mut id, 0);
+        insert(&mut ring, "b".into(), 2, &mut id, 0);
+        assert_eq!(ring.len(), 5);
+    }
+
+    #[test]
+    fn podar_sin_fijadas_recorta_la_cola() {
+        let mut ring = VecDeque::new();
+        let mut id = 0;
+        for n in 0..5 {
+            insert(&mut ring, format!("t{n}"), 10, &mut id, 0);
+        }
+        prune(&mut ring, 2);
+        let textos: Vec<&str> = ring.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(textos, vec!["t4", "t3"]);
+    }
+
+    #[test]
+    fn podar_con_todo_fijado_no_descarta_nada() {
+        let mut ring = VecDeque::new();
+        let mut id = 0;
+        for n in 0..3 {
+            insert(&mut ring, format!("t{n}"), 10, &mut id, 0);
+        }
+        for entry in ring.iter_mut() {
+            entry.pinned = true;
+        }
+        prune(&mut ring, 0);
+        assert_eq!(ring.len(), 3);
+    }
+
+    #[test]
+    fn fijar_marca_la_entrada_y_no_la_reordena() {
+        let mut ring = VecDeque::new();
+        let mut id = 0;
+        for (texto, ahora) in [("a", 10), ("b", 20), ("c", 30)] {
+            insert(&mut ring, texto.into(), 25, &mut id, ahora);
+        }
+        let antes = ids(&ring);
+        let medio = id_de(&ring, "b");
+
+        assert!(set_pinned(&mut ring, medio, true, 25));
+        assert!(ring.iter().find(|e| e.id == medio).unwrap().pinned);
+        assert_eq!(ids(&ring), antes);
+        let fechas: Vec<u64> = ring.iter().map(|e| e.created).collect();
+        assert_eq!(fechas, vec![30, 20, 10]);
+    }
+
+    #[test]
+    fn fijar_un_id_que_no_existe_devuelve_falso() {
+        let mut ring = VecDeque::new();
+        let mut id = 0;
+        insert(&mut ring, "uno".into(), 25, &mut id, 0);
+        assert!(!set_pinned(&mut ring, 999, true, 25));
+        assert!(!ring[0].pinned);
+    }
+
+    #[test]
+    fn soltar_una_fijada_vuelve_a_podar_lo_que_sobra() {
+        let mut ring = VecDeque::new();
+        let mut id = 0;
+        insert(&mut ring, "fijada".into(), 2, &mut id, 0);
+        let fijada = id_de(&ring, "fijada");
+        set_pinned(&mut ring, fijada, true, 2);
+        insert(&mut ring, "a".into(), 2, &mut id, 0);
+        insert(&mut ring, "b".into(), 2, &mut id, 0);
+        assert_eq!(ring.len(), 3);
+
+        // Al soltar la más vieja, pasa a contar para el tope y se descarta.
+        assert!(set_pinned(&mut ring, fijada, false, 2));
+        assert_eq!(ring.len(), 2);
+        assert!(!ring.iter().any(|e| e.id == fijada));
+    }
+
+    #[test]
+    fn borrar_saca_la_entrada_y_la_entierra() {
+        let mut ring = VecDeque::new();
+        let mut hidden = HashSet::new();
+        let mut id = 0;
+        insert(&mut ring, "uno".into(), 25, &mut id, 0);
+        insert(&mut ring, "dos".into(), 25, &mut id, 0);
+        let uno = id_de(&ring, "uno");
+
+        assert!(remove(&mut ring, &mut hidden, uno));
+        assert_eq!(ring.len(), 1);
+        assert_eq!(ring[0].text, "dos");
+        assert!(hidden.contains("uno"));
+        assert!(!hidden.contains("dos"));
+    }
+
+    #[test]
+    fn borrar_un_id_que_no_existe_no_toca_nada() {
+        let mut ring = VecDeque::new();
+        let mut hidden = HashSet::new();
+        let mut id = 0;
+        insert(&mut ring, "uno".into(), 25, &mut id, 0);
+
+        assert!(!remove(&mut ring, &mut hidden, 999));
+        assert_eq!(ring.len(), 1);
+        assert!(hidden.is_empty());
+    }
+
+    #[test]
+    fn borrar_a_mano_vale_tambien_para_una_fijada() {
+        let mut ring = VecDeque::new();
+        let mut hidden = HashSet::new();
+        let mut id = 0;
+        insert(&mut ring, "fijada".into(), 25, &mut id, 0);
+        let fijada = id_de(&ring, "fijada");
+        set_pinned(&mut ring, fijada, true, 25);
+
+        assert!(remove(&mut ring, &mut hidden, fijada));
+        assert!(ring.is_empty());
+        assert!(hidden.contains("fijada"));
+    }
+
+    #[test]
+    fn un_texto_borrado_no_resucita_cuando_la_fuente_lo_reofrece() {
+        let mut ring = VecDeque::new();
+        let mut hidden = HashSet::new();
+        let mut id = 0;
+        admit(&mut ring, &hidden, "secreto".into(), 25, &mut id, 0);
+        let borrada = id_de(&ring, "secreto");
+        remove(&mut ring, &mut hidden, borrada);
+
+        assert!(!admit(&mut ring, &hidden, "secreto".into(), 25, &mut id, 5));
+        assert!(ring.is_empty());
+    }
+
+    #[test]
+    fn admitir_guarda_lo_que_no_esta_enterrado() {
+        let mut ring = VecDeque::new();
+        let mut hidden = HashSet::new();
+        hidden.insert("enterrado".to_string());
+        let mut id = 0;
+
+        assert!(admit(&mut ring, &hidden, "vivo".into(), 25, &mut id, 7));
+        assert_eq!(ring.len(), 1);
+        assert_eq!(ring[0].text, "vivo");
+        assert_eq!(ring[0].created, 7);
+        assert!(!admit(
+            &mut ring,
+            &hidden,
+            "enterrado".into(),
+            25,
+            &mut id,
+            8
+        ));
+        assert_eq!(ring.len(), 1);
+    }
+
+    #[test]
+    fn admitir_sigue_respetando_vacio_duplicado_y_tope() {
+        let mut ring = VecDeque::new();
+        let hidden = HashSet::new();
+        let mut id = 0;
+
+        assert!(!admit(&mut ring, &hidden, String::new(), 2, &mut id, 0));
+        assert!(admit(&mut ring, &hidden, "a".into(), 2, &mut id, 0));
+        // Ya es la cabeza: no cambia nada.
+        assert!(!admit(&mut ring, &hidden, "a".into(), 2, &mut id, 0));
+        admit(&mut ring, &hidden, "b".into(), 2, &mut id, 0);
+        admit(&mut ring, &hidden, "c".into(), 2, &mut id, 0);
+        assert_eq!(ring.len(), 2);
+        assert!(!ring.iter().any(|e| e.text == "a"));
     }
 }

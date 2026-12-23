@@ -13,8 +13,11 @@
 
 import type { ClipboardEntry } from '@/tools/clipboard-filter';
 
-/** El día al que pertenece una entrada, relativo a hoy. */
-export type DayBucket = 'today' | 'yesterday' | 'before';
+/**
+ * El grupo al que pertenece una entrada: un día relativo a hoy, o `pinned` para
+ * las fijadas (vasak-desktop#348), que van en su propia sección arriba de todo.
+ */
+export type DayBucket = 'pinned' | 'today' | 'yesterday' | 'before';
 
 /** Un grupo de la lista: su día y las entradas que caen en él, en orden. */
 export interface DayGroup<T extends ClipboardEntry = ClipboardEntry> {
@@ -66,4 +69,20 @@ export function groupByDay<T extends ClipboardEntry>(entries: T[], now: number):
 		const list = byBucket.get(bucket);
 		return list ? [{ bucket, entries: list }] : [];
 	});
+}
+
+/**
+ * Las entradas agrupadas para la vista del portapapeles: primero la sección de
+ * fijadas (vasak-desktop#348), si hay alguna, y después los días (Hoy → Ayer →
+ * Antes). Una entrada fijada va **sólo** en la sección de fijadas, no también en
+ * su día, para no mostrarla dos veces. Dentro de cada grupo se conserva el orden
+ * de entrada (el backend ya las da de la más reciente a la más vieja). Puro:
+ * `now` entra como parámetro para probar los bordes sin el reloj.
+ */
+export function groupClipboard<T extends ClipboardEntry>(entries: T[], now: number): DayGroup<T>[] {
+	const pinned = entries.filter((entry) => entry.pinned);
+	const rest = entries.filter((entry) => !entry.pinned);
+	const pinnedGroup: DayGroup<T>[] =
+		pinned.length > 0 ? [{ bucket: 'pinned', entries: pinned }] : [];
+	return [...pinnedGroup, ...groupByDay(rest, now)];
 }

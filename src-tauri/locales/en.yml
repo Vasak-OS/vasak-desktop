@@ -40,6 +40,9 @@ views:
   clipboard:
     search: Search history
     clear: Clear history
+    pin: Pin
+    unpin: Unpin
+    delete: Delete this entry
     empty: Nothing in the clipboard history yet
     kinds:
       link: Link
@@ -47,6 +50,7 @@ views:
       code: Code
       text: Text
     groups:
+      pinned: Pinned
       today: Today
       yesterday: Yesterday
       before: Earlier
