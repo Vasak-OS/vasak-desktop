@@ -621,6 +621,7 @@ components:
     searching: Buscando…
     failed: No se pudo buscar la ciudad
     noResults: Sin resultados
+    saveFailed: No se pudo guardar la ciudad; probá de nuevo
   useNetworkState:
     connectedTo: Conectado a {0} {1}
     disconnected: Desconectado

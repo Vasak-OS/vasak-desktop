@@ -194,15 +194,19 @@ describe('las unidades del clima', () => {
 		expect(query.get('wind_speed_unit')).toBe('kmh');
 	});
 
-	test('si no se puede leer la configuración, pide el sistema métrico', async () => {
+	test('si no se puede leer la configuración, no pide, suelta el turno y conserva lo mostrado', async () => {
 		handlers[readConfig] = () => {
 			throw new Error('sin config-manager');
 		};
 		requested.length = 0;
+		const shown = weather.current.value;
+		const mark = calls.length;
 
 		await weather.refresh();
 
-		expect(requested).toEqual([forecastUrl(place)]);
+		expect(requested).toEqual([]);
+		expect(calls.slice(mark).map((call) => call.cmd)).toContain('weather_release');
+		expect(weather.current.value).toBe(shown);
 	});
 
 	test('al cambiar la unidad vence lo guardado y vuelve a pedir; un cambio ajeno no toca la red', async () => {
@@ -474,5 +478,45 @@ describe('la ciudad elegida del clima', () => {
 		expect(stores[0]?.args.datos).toEqual(fresh);
 		expect(weather.current.value?.temperature_2m).toBe(31);
 		expect(run.map((call) => call.cmd)).toContain('weather_release');
+	});
+
+	test('con una ciudad elegida y la configuración ilegible, no pide la ubicación automática y suelta el turno', async () => {
+		resetCache();
+		setPlace(cordoba);
+		await weather.refresh(); // la ciudad elegida ya está en uso
+		resetCache(); // vence: el próximo pedido saldría
+		handlers[readConfig] = () => {
+			throw new Error('sin config-manager');
+		};
+		const shown = weather.current.value;
+		const mark = calls.length;
+
+		await weather.refresh();
+
+		expect(requested).toEqual([]);
+		const run = calls.slice(mark).map((call) => call.cmd);
+		expect(run).toContain('weather_release');
+		expect(run).not.toContain('weather_store');
+		expect(weather.current.value).toBe(shown);
+	});
+
+	test('si el config-changed no puede leer la configuración, no vence ni vuelve a pedir', async () => {
+		resetCache();
+		handlers[readConfig] = () => {
+			throw new Error('sin config-manager');
+		};
+		const mark = calls.length;
+
+		await configChanged();
+		await settle();
+
+		expect(requested).toEqual([]);
+		expect(calls.slice(mark).map((call) => call.cmd)).not.toContain('weather_invalidate');
+
+		// Y la base no se tocó: con la lectura de vuelta y la misma ciudad, no hay cambio.
+		setPlace(cordoba);
+		await configChanged();
+		await settle();
+		expect(requested).toEqual([]);
 	});
 });

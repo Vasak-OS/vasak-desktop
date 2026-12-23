@@ -226,28 +226,104 @@ describe('volver a la ubicación automática', () => {
 });
 
 describe('si no se puede guardar la configuración', () => {
-	test('elegir una ciudad no lanza y deja el buscador como estaba', async () => {
+	test('elegir una ciudad devuelve false, marca la falla y deja el buscador como estaba', async () => {
 		respond = async () => new Response(JSON.stringify(cordobaResponse));
-		const { search, choose, results, query } = useWeatherPlace();
+		const { search, choose, results, query, saveFailed } = useWeatherPlace();
 		query.value = 'Córdoba';
 		await search();
 		failWrite = true;
 
-		await expect(choose(results.value[0] as any)).resolves.toBeUndefined();
+		const saved = await choose(results.value[0] as any);
 
+		expect(saved).toBe(false);
+		expect(saveFailed.value).toBe(true);
 		expect(writes).toEqual([]);
 		expect(query.value).toBe('Córdoba');
 		expect(results.value).toHaveLength(2);
 	});
 
-	test('volver a automática no lanza si falla el guardado', async () => {
+	test('volver a automática devuelve false y marca la falla sin lanzar', async () => {
 		failWrite = true;
-		const { useAutomatic, query } = useWeatherPlace();
+		const { useAutomatic, query, saveFailed } = useWeatherPlace();
 		query.value = 'algo';
 
-		await expect(useAutomatic()).resolves.toBeUndefined();
+		const saved = await useAutomatic();
 
+		expect(saved).toBe(false);
+		expect(saveFailed.value).toBe(true);
 		expect(writes).toEqual([]);
 		expect(query.value).toBe('algo');
+	});
+
+	test('un guardado que sale bien devuelve true, borra la falla y limpia el buscador', async () => {
+		respond = async () => new Response(JSON.stringify(cordobaResponse));
+		const { search, choose, useAutomatic, results, query, saveFailed } = useWeatherPlace();
+		query.value = 'Córdoba';
+		await search();
+		failWrite = true;
+		await choose(results.value[0] as any);
+		expect(saveFailed.value).toBe(true);
+
+		failWrite = false;
+		expect(await choose(results.value[0] as any)).toBe(true);
+		expect(saveFailed.value).toBe(false);
+		expect(query.value).toBe('');
+		expect(results.value).toEqual([]);
+
+		failWrite = true;
+		await useAutomatic();
+		expect(saveFailed.value).toBe(true);
+		failWrite = false;
+		expect(await useAutomatic()).toBe(true);
+		expect(saveFailed.value).toBe(false);
+	});
+
+	test('empezar una búsqueda borra la marca de falla de guardado', async () => {
+		respond = async () => new Response(JSON.stringify(cordobaResponse));
+		const { search, useAutomatic, saveFailed } = useWeatherPlace();
+		failWrite = true;
+		await useAutomatic();
+		expect(saveFailed.value).toBe(true);
+
+		await search('Córdoba');
+
+		expect(saveFailed.value).toBe(false);
+	});
+});
+
+describe('vaciar el campo con una búsqueda en vuelo', () => {
+	test('la respuesta vieja que llega después no repone los resultados', async () => {
+		let finish: (response: Response) => void = () => {};
+		const hung = new Promise<Response>((done) => {
+			finish = done;
+		});
+		respond = async () => hung;
+		const { search, results, searching, searchFailed } = useWeatherPlace();
+
+		const inFlight = search('Córdoba');
+		await search('');
+		finish(new Response(JSON.stringify(cordobaResponse)));
+		await inFlight;
+
+		expect(results.value).toEqual([]);
+		expect(searchFailed.value).toBe(false);
+		expect(searching.value).toBe(false);
+	});
+
+	test('tampoco repone la falla de una búsqueda vieja que termina mal', async () => {
+		let fail: (error: Error) => void = () => {};
+		const hung = new Promise<Response>((_, reject) => {
+			fail = reject;
+		});
+		respond = async () => hung;
+		const { search, results, searchFailed } = useWeatherPlace();
+
+		const inFlight = search('Córdoba');
+		await search('');
+		fail(new Error('sin red'));
+		await inFlight;
+
+		expect(results.value).toEqual([]);
+		expect(searchFailed.value).toBe(false);
 	});
 });

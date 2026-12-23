@@ -2,6 +2,7 @@
 import { useI18n } from '@vasakgroup/tauri-plugin-i18n';
 import {
 	ActionButton,
+	AlertMessage,
 	EmptyState,
 	ListRow,
 	LoadingState,
@@ -24,8 +25,17 @@ import { useWeatherPlace } from '@/tools/composables/useWeatherPlace';
 const { t } = useI18n();
 const emit = defineEmits<{ close: [] }>();
 
-const { chosen, query, results, searching, searchFailed, search, choose, useAutomatic } =
-	useWeatherPlace();
+const {
+	chosen,
+	query,
+	results,
+	searching,
+	searchFailed,
+	saveFailed,
+	search,
+	choose,
+	useAutomatic,
+} = useWeatherPlace();
 
 /** La búsqueda dio una lista vacía (no falló ni sigue buscando). */
 const emptyResults = computed(
@@ -37,13 +47,13 @@ const emptyResults = computed(
 );
 
 async function pick(result: CityResult): Promise<void> {
-	await choose(result);
-	emit('close');
+	// Sólo se cierra si se guardó: si falló, el panel queda con la búsqueda a la
+	// vista y el aviso de error para reintentar.
+	if (await choose(result)) emit('close');
 }
 
 async function backToAutomatic(): Promise<void> {
-	await useAutomatic();
-	emit('close');
+	if (await useAutomatic()) emit('close');
 }
 </script>
 
@@ -80,6 +90,14 @@ async function backToAutomatic(): Promise<void> {
       clearable
       autofocus
       @search="search"
+    />
+
+    <!-- Si el guardado falló, el panel no se cierra: avisa y deja reintentar. -->
+    <AlertMessage
+      v-if="saveFailed"
+      tone="error"
+      variant="box"
+      :title="t('components.WeatherPlacePicker.saveFailed')"
     />
 
     <!-- La ubicación actual y, si hay ciudad elegida, volver a la automática. -->

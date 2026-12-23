@@ -53,6 +53,8 @@ export function useWeatherPlace() {
 	const results = ref<CityResult[]>([]);
 	const searching = ref(false);
 	const searchFailed = ref(false);
+	/** El último guardado falló: el widget lo muestra y deja reintentar. */
+	const saveFailed = ref(false);
 
 	/**
 	 * Busca ciudades por el texto actual. En vacío no pide nada y limpia la
@@ -63,6 +65,9 @@ export function useWeatherPlace() {
 	async function search(term: string = query.value): Promise<void> {
 		const name = term.trim();
 		if (!name) {
+			// Invalida cualquier búsqueda en vuelo: al vaciar el campo, la respuesta
+			// que todavía estaba viajando no debe reponer la lista ni el error.
+			token += 1;
 			results.value = [];
 			searchFailed.value = false;
 			searching.value = false;
@@ -72,6 +77,7 @@ export function useWeatherPlace() {
 		const mine = ++token;
 		searching.value = true;
 		searchFailed.value = false;
+		saveFailed.value = false;
 		try {
 			const response = await fetch(citySearchUrl(name, { language: uiLanguage() }), {
 				signal: AbortSignal.timeout(SEARCH_TIMEOUT),
@@ -90,8 +96,12 @@ export function useWeatherPlace() {
 		}
 	}
 
-	/** Elige una ciudad de los resultados y la persiste; el clima la toma solo. */
-	async function choose(result: CityResult): Promise<void> {
+	/**
+	 * Elige una ciudad de los resultados y la persiste; el clima la toma solo.
+	 * Devuelve si se guardó: el widget sólo se cierra cuando sí, y si falla deja
+	 * la búsqueda a la vista para reintentar.
+	 */
+	async function choose(result: CityResult): Promise<boolean> {
 		try {
 			const config = await configToWriteOn();
 			await writeConfig(
@@ -104,23 +114,41 @@ export function useWeatherPlace() {
 			query.value = '';
 			results.value = [];
 			searchFailed.value = false;
+			saveFailed.value = false;
+			return true;
 		} catch (error) {
 			logError('[clima] No se pudo guardar la ciudad elegida:', error);
+			saveFailed.value = true;
+			return false;
 		}
 	}
 
 	/** Vuelve a la ubicación automática (la deducida de la zona horaria). */
-	async function useAutomatic(): Promise<void> {
+	async function useAutomatic(): Promise<boolean> {
 		try {
 			const config = await configToWriteOn();
 			await writeConfig(withChosenPlace(config, null));
 			query.value = '';
 			results.value = [];
 			searchFailed.value = false;
+			saveFailed.value = false;
+			return true;
 		} catch (error) {
 			logError('[clima] No se pudo volver a la ubicación automática:', error);
+			saveFailed.value = true;
+			return false;
 		}
 	}
 
-	return { chosen, query, results, searching, searchFailed, search, choose, useAutomatic };
+	return {
+		chosen,
+		query,
+		results,
+		searching,
+		searchFailed,
+		saveFailed,
+		search,
+		choose,
+		useAutomatic,
+	};
 }

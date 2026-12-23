@@ -190,7 +190,12 @@ async function refresh() {
 	loading.value = true;
 
 	try {
-		const config = await readConfigSafe();
+		// Sin fallback silencioso: si la configuración no se puede leer no se sabe
+		// qué ciudad eligió la persona, y tratarla como automática pediría —y
+		// publicaría como fresco— el clima de otro lugar, tapando su elección por
+		// diez minutos. Que lance: el `catch` de abajo suelta el turno y deja lo
+		// que ya se mostraba.
+		const config = await readConfig();
 		const units = readWeatherUnits(config);
 		lastUnits = units;
 		const chosenPlace = readChosenPlace(config);
@@ -267,7 +272,19 @@ async function start() {
 	// la hace el turno de Rust: `weather_invalidate` no lo suelta, así que una sola
 	// ventana sale a pedir y el resto recibe el resultado por `weather-updated`.
 	listen('config-changed', async () => {
-		const config = await readConfigSafe();
+		// Si no se puede leer la configuración del cambio, no se toca nada: tomarla
+		// como vacía vencería el cache y volvería a pedir en la ubicación automática,
+		// tapando la ciudad elegida. Mejor mantener lo que había hasta poder leerla.
+		let config: unknown;
+		try {
+			config = await readConfig();
+		} catch (error) {
+			console.warn(
+				'[clima] No se pudo leer la configuración tras un cambio; se mantiene lo anterior:',
+				error
+			);
+			return;
+		}
 		const units = readWeatherUnits(config);
 		const place = readChosenPlace(config);
 		if (sameWeatherUnits(units, lastUnits) && samePlace(place, lastPlace)) return;
