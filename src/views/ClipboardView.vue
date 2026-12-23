@@ -279,9 +279,14 @@ watch(hasQuery, (has) => {
 });
 
 // Al cambiar la búsqueda la lista se rehace: se vuelve a resaltar la primera y se
-// la trae a la vista (la lista pudo quedar scrolleada de antes).
+// la trae a la vista (la lista pudo quedar scrolleada de antes). Si el foco
+// estaba en una fila —p. ej. Escape limpió la búsqueda con una fila enfocada—,
+// se lo lleva a la nueva resaltada, así Enter no elige la vieja fila enfocada
+// mientras se resalta otra (`moveFocusWithSelection` respeta el foco en la
+// búsqueda).
 watch(filter, () => {
 	selectedIndex.value = 0;
+	moveFocusWithSelection();
 	scrollSelectedIntoView();
 });
 

@@ -49,6 +49,20 @@ fn escape_claimed(label: &str) -> bool {
     ESCAPE_CLAIMS.with(|claims| claims.borrow().contains(label))
 }
 
+/// Si corresponde aplicar un (des)reclamo de Escape, según la superficie esté a la
+/// vista (`visible`, de [`layer_window_visible`]).
+///
+/// Soltar (`claim=false`) siempre se aplica: soltar un reclamo nunca molesta.
+/// Reclamar (`claim=true`) sólo si la superficie está a la vista: un `claim=true`
+/// que llega tarde —cuando ya se escondió, o cuando no se puede saber (`None`)— no
+/// debe revivir el reclamo que [`release_escape_claim_on_hide`] soltó al
+/// esconderla, porque entonces, al reabrir, Escape iría al webview durante la
+/// recarga en vez de cerrar. Pura y por eso testeable; el chequeo de visibilidad
+/// queda del lado del llamador.
+pub(crate) fn should_apply_escape_claim(claim: bool, visible: Option<bool>) -> bool {
+    !claim || visible == Some(true)
+}
+
 /// Al esconderse una superficie suelta su reclamo de Escape, si podía tenerlo.
 ///
 /// El reclamo lo pone y lo saca la página, pero la página puede desaparecer sin
@@ -634,7 +648,9 @@ mod layer_spec_tests {
 
 #[cfg(test)]
 mod escape_claim_tests {
-    use super::{escape_claimed, release_escape_claim_on_hide, set_escape_claim};
+    use super::{
+        escape_claimed, release_escape_claim_on_hide, set_escape_claim, should_apply_escape_claim,
+    };
 
     #[test]
     fn esconder_la_superficie_suelta_el_reclamo_de_escape_colgado() {
@@ -674,5 +690,23 @@ mod escape_claim_tests {
 
         assert!(!escape_claimed("surface-a-test"));
         assert!(escape_claimed("surface-b-test"));
+    }
+
+    #[test]
+    fn soltar_el_reclamo_se_aplica_siempre() {
+        for visible in [Some(true), Some(false), None] {
+            assert!(should_apply_escape_claim(false, visible), "{visible:?}");
+        }
+    }
+
+    #[test]
+    fn reclamar_con_la_superficie_a_la_vista_se_aplica() {
+        assert!(should_apply_escape_claim(true, Some(true)));
+    }
+
+    #[test]
+    fn reclamar_con_la_superficie_escondida_o_desconocida_se_ignora() {
+        assert!(!should_apply_escape_claim(true, Some(false)));
+        assert!(!should_apply_escape_claim(true, None));
     }
 }

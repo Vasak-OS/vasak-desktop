@@ -649,6 +649,38 @@ describe('el teclado sobre la lista (vasak-desktop#347)', () => {
 		view.unmount();
 	});
 
+	test('con el foco en una fila, limpiar la búsqueda lleva el foco a la resaltada y Enter elige esa', async () => {
+		history = [
+			{ id: 2, text: 'alpha' },
+			{ id: 1, text: 'beta' },
+		];
+		const view = await mountView();
+		await view.find('input').setValue('a');
+		await settle();
+		expect(rows(view)).toHaveLength(2);
+
+		// Foco en la segunda (`beta`); el resaltado lo sigue.
+		(rows(view)[1].element as HTMLElement).focus();
+		await settle();
+		expect(rows(view).map((r) => r.attributes('aria-current') === 'true')).toEqual([false, true]);
+
+		// Escape limpia la búsqueda: el resaltado vuelve a la primera y el foco con él.
+		(document.activeElement as HTMLElement).dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+		);
+		await settle();
+		expect(rows(view).map((r) => r.attributes('aria-current') === 'true')).toEqual([true, false]);
+		expect(document.activeElement).toBe(rows(view)[0].element);
+
+		// Enter llega a lo enfocado, como en el uso real: elige `alpha`, no `beta`.
+		(document.activeElement as HTMLElement).dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+		);
+		await settle();
+		expect(picked()).toEqual([{ id: 2 }]);
+		view.unmount();
+	});
+
 	test('una pulsación con IME en composición no elige ni cierra', async () => {
 		history = [{ id: 1, text: 'uno' }];
 		const view = await mountView();

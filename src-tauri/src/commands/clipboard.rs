@@ -7,7 +7,7 @@ use crate::logger::{log_info, log_warning};
 use crate::windows_apps::clipboard::CLIPBOARD_LABEL;
 use crate::windows_apps::shell_layer::{
     hide_layer_window, layer_window_exists, layer_window_visible, set_escape_claim,
-    show_layer_window,
+    should_apply_escape_claim, show_layer_window,
 };
 
 /// Abre o cierra la superposición del historial del portapapeles.
@@ -65,7 +65,13 @@ pub fn hide_clipboard() -> Result<(), ()> {
 /// búsqueda tiene texto, para que Escape la limpie en vez de cerrar; con la
 /// búsqueda vacía lo suelta y Escape cierra sincrónico del lado de GTK. Comando
 /// sincrónico: corre sobre el hilo principal de GTK, donde vive el registro.
+///
+/// Un `claim=true` sólo se aplica si la superficie está a la vista: uno que llega
+/// tarde —después de que esconderla soltó el reclamo— no debe revivirlo (ver
+/// [`should_apply_escape_claim`]). Soltar siempre se respeta.
 #[tauri::command]
 pub fn set_clipboard_escape_claim(claim: bool) {
-    set_escape_claim(CLIPBOARD_LABEL, claim);
+    if should_apply_escape_claim(claim, layer_window_visible(CLIPBOARD_LABEL)) {
+        set_escape_claim(CLIPBOARD_LABEL, claim);
+    }
 }
