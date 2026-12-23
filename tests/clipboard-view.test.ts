@@ -213,7 +213,7 @@ describe('elegir una entrada', () => {
 		await rows(view)[0].trigger('click');
 		await settle();
 
-		const ownCommands = commands().filter((cmd) => cmd !== 'clipboard_history');
+		const ownCommands = commands().filter((cmd) => cmd !== 'clipboard_history' && cmd !== 'set_clipboard_escape_claim');
 		expect(ownCommands).toEqual(['clipboard_pick', 'hide_clipboard']);
 		const pick = tauriCalls.find((call) => call.cmd === 'clipboard_pick');
 		expect(pick?.args).toEqual({ id: 42 });
@@ -437,7 +437,7 @@ describe('el teclado sobre la lista (vasak-desktop#347)', () => {
 		await press({ key: 'Enter' });
 
 		expect(picked()).toEqual([{ id: 2 }]);
-		expect(commands().filter((cmd) => cmd !== 'clipboard_history')).toEqual(['clipboard_pick', 'hide_clipboard']);
+		expect(commands().filter((cmd) => cmd !== 'clipboard_history' && cmd !== 'set_clipboard_escape_claim')).toEqual(['clipboard_pick', 'hide_clipboard']);
 		view.unmount();
 	});
 
@@ -454,17 +454,23 @@ describe('el teclado sobre la lista (vasak-desktop#347)', () => {
 
 	test('la fila resaltada sigue al teclado y da la vuelta', async () => {
 		history = [
+			{ id: 3, text: 'tres' },
 			{ id: 2, text: 'dos' },
 			{ id: 1, text: 'uno' },
 		];
 		const view = await mountView();
-		const selectedIds = () => rows(view).map((r) => r.attributes('aria-selected') ?? r.classes().join(' '));
-		const before = selectedIds();
+		// El resaltado de `ListRow` es `aria-current="true"`: exactamente una fila.
+		const highlighted = () => rows(view).map((r) => r.attributes('aria-current') === 'true');
+
+		expect(highlighted()).toEqual([true, false, false]);
 		await press({ key: 'ArrowUp' });
-		// Desde la primera, ArrowUp da la vuelta a la última: Enter elige el id 1.
-		expect(selectedIds()).not.toEqual(before);
+		expect(highlighted()).toEqual([false, false, true]);
+		await press({ key: 'ArrowDown' });
+		expect(highlighted()).toEqual([true, false, false]);
+		await press({ key: 'ArrowDown' });
+		expect(highlighted()).toEqual([false, true, false]);
 		await press({ key: 'Enter' });
-		expect(picked()).toEqual([{ id: 1 }]);
+		expect(picked()).toEqual([{ id: 2 }]);
 		view.unmount();
 	});
 
@@ -579,6 +585,79 @@ describe('el teclado sobre la lista (vasak-desktop#347)', () => {
 		view.unmount();
 	});
 
+	test('enfocar una fila lleva el resaltado a esa fila y Enter elige la enfocada', async () => {
+		history = [
+			{ id: 3, text: 'tres' },
+			{ id: 2, text: 'dos' },
+			{ id: 1, text: 'uno' },
+		];
+		const view = await mountView();
+		const row = rows(view)[1].element as HTMLElement;
+
+		row.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+		await settle();
+
+		expect(rows(view).map((r) => r.attributes('aria-current') === 'true')).toEqual([false, true, false]);
+		// Enter con el foco en la fila lo atiende la fila: elige la enfocada (id 2) y
+		// una sola vez, no además la resaltada por el teclado global.
+		row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+		await settle();
+		expect(picked()).toEqual([{ id: 2 }]);
+		view.unmount();
+	});
+
+	test('enfocar un botón de una fila también resalta esa fila', async () => {
+		history = [
+			{ id: 2, text: 'dos' },
+			{ id: 1, text: 'uno' },
+		];
+		const view = await mountView();
+		const pin = view.findAll('[data-pin]')[1].element as HTMLElement;
+		pin.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+		await settle();
+		expect(rows(view).map((r) => r.attributes('aria-current') === 'true')).toEqual([false, true]);
+		view.unmount();
+	});
+
+	test('con el foco en una fila, las flechas llevan el foco junto con el resaltado', async () => {
+		history = [
+			{ id: 3, text: 'tres' },
+			{ id: 2, text: 'dos' },
+			{ id: 1, text: 'uno' },
+		];
+		const view = await mountView();
+		(rows(view)[0].element as HTMLElement).focus();
+		await settle();
+		expect(document.activeElement).toBe(rows(view)[0].element);
+
+		await press({ key: 'ArrowDown' });
+		expect(document.activeElement).toBe(rows(view)[1].element);
+		expect(rows(view).map((r) => r.attributes('aria-current') === 'true')).toEqual([false, true, false]);
+		view.unmount();
+	});
+
+	test('con el foco en la búsqueda, las flechas no roban el foco a la lista', async () => {
+		history = [
+			{ id: 2, text: 'dos' },
+			{ id: 1, text: 'uno' },
+		];
+		const view = await mountView();
+		const input = view.find('input').element as HTMLElement;
+		input.focus();
+		await press({ key: 'ArrowDown' });
+		expect(document.activeElement).toBe(input);
+		view.unmount();
+	});
+
+	test('una pulsación con IME en composición no elige ni cierra', async () => {
+		history = [{ id: 1, text: 'uno' }];
+		const view = await mountView();
+		await press({ key: 'Enter', isComposing: true });
+		expect(picked()).toEqual([]);
+		expect(commands()).not.toContain('hide_clipboard');
+		view.unmount();
+	});
+
 	test('al desmontar la vista deja de escuchar el teclado', async () => {
 		history = [{ id: 1, text: 'uno' }];
 		const view = await mountView();
@@ -586,6 +665,81 @@ describe('el teclado sobre la lista (vasak-desktop#347)', () => {
 		tauriCalls.length = 0;
 		await press({ key: 'Enter' });
 		expect(commands()).not.toContain('clipboard_pick');
+	});
+});
+
+describe('el reclamo de Escape (vasak-desktop#347)', () => {
+	const claims = () =>
+		tauriCalls.filter((c) => c.cmd === 'set_clipboard_escape_claim').map((c) => (c.args as { claim: boolean }).claim);
+
+	test('al montar suelta el reclamo', async () => {
+		const view = await mountView();
+		expect(claims()).toEqual([false]);
+		view.unmount();
+	});
+
+	test('reclama al escribir en la búsqueda y suelta al vaciarla', async () => {
+		history = [{ id: 1, text: 'alfa' }];
+		const view = await mountView();
+		tauriCalls.length = 0;
+
+		await view.find('input').setValue('al');
+		await settle();
+		expect(claims()).toEqual([true]);
+
+		// Seguir escribiendo no repite la orden: sólo los cruces vacío/con texto.
+		await view.find('input').setValue('alf');
+		await settle();
+		expect(claims()).toEqual([true]);
+
+		await view.find('input').setValue('');
+		await settle();
+		expect(claims()).toEqual([true, false]);
+		view.unmount();
+	});
+
+	test('una búsqueda de sólo espacios no reclama', async () => {
+		history = [{ id: 1, text: 'alfa' }];
+		const view = await mountView();
+		tauriCalls.length = 0;
+		await view.find('input').setValue('   ');
+		await settle();
+		expect(claims()).toEqual([]);
+		view.unmount();
+	});
+
+	test('Escape que limpia la búsqueda suelta el reclamo', async () => {
+		history = [{ id: 1, text: 'alfa' }];
+		const view = await mountView();
+		await view.find('input').setValue('alfa');
+		await settle();
+		tauriCalls.length = 0;
+		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+		await settle();
+		expect(claims()).toEqual([false]);
+		view.unmount();
+	});
+
+	test('al abrirse de nuevo (`window-shown`) con búsqueda previa la limpia y suelta el reclamo', async () => {
+		history = [{ id: 1, text: 'alfa' }];
+		const view = await mountView();
+		await view.find('input').setValue('alfa');
+		await settle();
+		tauriCalls.length = 0;
+		for (const handler of shownHandlers) handler();
+		await settle();
+		expect(claims()).toEqual([false]);
+		view.unmount();
+	});
+
+	test('al desmontar suelta el reclamo', async () => {
+		const view = await mountView();
+		await view.find('input').setValue('x');
+		await settle();
+		tauriCalls.length = 0;
+		view.unmount();
+		await settle();
+		expect(claims()).toEqual([false]);
 	});
 });
 

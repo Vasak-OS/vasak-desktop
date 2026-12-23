@@ -12,6 +12,7 @@ import { defineComponent, h } from 'vue';
 export {
 	clipboardClear,
 	clipboardDelete,
+	clipboardEscapeClaim,
 	clipboardHistory,
 	clipboardPick,
 	clipboardSetPinned,

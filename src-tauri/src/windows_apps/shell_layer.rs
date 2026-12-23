@@ -1,7 +1,7 @@
 use gtk::prelude::*;
 use gtk_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -17,6 +17,33 @@ use crate::logger::log_error;
 // on the main thread, which is the only place these are ever touched.
 thread_local! {
     static LAYER_WINDOWS: RefCell<HashMap<String, gtk::Window>> = RefCell::new(HashMap::new());
+    // Las superficies cuya página reclama Escape ahora mismo. Una superficie con
+    // `page_handles_escape` sólo recibe Escape en el webview mientras figura acá;
+    // si no, lo cierra GTK como siempre. El portapapeles la pone y la saca según
+    // tenga texto en la búsqueda (vasak-desktop#347): así el valor por omisión
+    // —no reclamada— cierra con Escape, sin ventana muerta durante el remonte de
+    // la página ni un cierre que sobreviva a la apertura que lo originó. Thread-
+    // local en el hilo principal, el único que la toca (el handler de teclas de
+    // GTK y el comando, ambos sincrónicos sobre ese hilo).
+    static ESCAPE_CLAIMS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+/// La página de `label` reclama (o suelta) Escape: ver [`ESCAPE_CLAIMS`]. Sólo
+/// surte efecto en una superficie con `page_handles_escape`.
+pub fn set_escape_claim(label: &str, claim: bool) {
+    ESCAPE_CLAIMS.with(|claims| {
+        let mut claims = claims.borrow_mut();
+        if claim {
+            claims.insert(label.to_string());
+        } else {
+            claims.remove(label);
+        }
+    });
+}
+
+/// Si la página de `label` reclama Escape ahora mismo.
+fn escape_claimed(label: &str) -> bool {
+    ESCAPE_CLAIMS.with(|claims| claims.borrow().contains(label))
 }
 
 /// Where the layer-shell window sits and how it reserves space.
@@ -41,11 +68,13 @@ pub struct LayerSpec {
     /// what makes a popup behave like a popup — it used to stay open until it
     /// was toggled again, over whatever the person clicked next.
     pub dismiss_on_unfocus: bool,
-    /// Dejar que la página maneje Escape en vez de cerrar la superficie acá. Por
-    /// omisión Escape la cierra del lado de GTK (igual que la pérdida de foco); el
-    /// portapapeles lo activa para hacer Escape en dos etapas —primero limpia la
-    /// búsqueda y recién vacía cierra— del lado de la página (vasak-desktop#347).
-    /// Sólo cambia Escape: con el foco, la pérdida de foco la sigue cerrando.
+    /// Permitir que la página reclame Escape. Aun así, Escape sólo llega al webview
+    /// mientras la página lo reclama de hecho ([`set_escape_claim`]); si no, lo
+    /// cierra GTK, igual que la pérdida de foco. El portapapeles lo reclama sólo
+    /// mientras la búsqueda tiene texto, para limpiarla antes de cerrar (Escape en
+    /// dos etapas, vasak-desktop#347); con la búsqueda vacía no lo reclama y Escape
+    /// cierra sincrónico del lado de GTK. En `false` (lo normal) Escape cierra
+    /// siempre acá y nunca se consulta el reclamo.
     pub page_handles_escape: bool,
     /// Qué hacer en lugar de esconderla en el acto, cuando `dismiss_on_unfocus`
     /// pide cerrarla.
@@ -253,11 +282,13 @@ pub fn spawn_layer_window(
 
         let on_escape = dismiss.clone();
         let page_handles_escape = spec.page_handles_escape;
+        let escape_label = label.to_string();
         layer_win.connect_key_press_event(move |window, event| {
             if event.keyval() == gdk::keys::constants::Escape {
-                // Cuando la página maneja Escape (dos etapas, #347) se lo dejamos
-                // llegar al webview en vez de cerrar acá; si no, lo cierra GTK.
-                if page_handles_escape {
+                // Si la página puede reclamar Escape y lo reclama ahora (#347), se
+                // lo dejamos llegar al webview; si no —incluido mientras no lo
+                // reclama—, lo cierra GTK como siempre.
+                if page_handles_escape && escape_claimed(&escape_label) {
                     return glib::Propagation::Proceed;
                 }
                 on_escape(window);

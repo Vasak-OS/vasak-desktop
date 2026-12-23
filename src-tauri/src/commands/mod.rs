@@ -46,7 +46,7 @@ pub use batch::batch_invoke;
 pub use battery::{battery_exists, battery_fetch_info, get_battery_info};
 pub use bookmarks::{list_bookmarks, open_bookmark};
 pub use calendar::{calendar_locations, calendar_occurrences, calendar_tasks};
-pub use clipboard::{hide_clipboard, toggle_clipboard};
+pub use clipboard::{hide_clipboard, set_clipboard_escape_claim, toggle_clipboard};
 pub use compositor::{
     get_keyboard_layout, get_workspaces, next_keyboard_layout, set_panel_input_region,
     switch_workspace,

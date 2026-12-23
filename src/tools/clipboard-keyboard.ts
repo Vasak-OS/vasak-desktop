@@ -41,7 +41,14 @@ export interface ClipboardKeyState {
 /** Los únicos campos del evento que se miran, para poder fabricarlo en las pruebas. */
 export type ClipboardKeyEvent = Pick<
 	KeyboardEvent,
-	'key' | 'code' | 'altKey' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'defaultPrevented'
+	| 'key'
+	| 'code'
+	| 'altKey'
+	| 'shiftKey'
+	| 'ctrlKey'
+	| 'metaKey'
+	| 'defaultPrevented'
+	| 'isComposing'
 >;
 
 /** La tecla física de la fila de números, 1 a 9: la base de la copia rápida. */
@@ -53,6 +60,11 @@ export function resolveClipboardKey(
 ): ClipboardKeyAction {
 	// Lo que ya atendió otro (un control con el foco) no se vuelve a atender.
 	if (event.defaultPrevented) return { kind: 'none' };
+
+	// Mientras se compone con un IME (p. ej. elegir un candidato con Enter en el
+	// campo de búsqueda), el teclado es del método de entrada: no se toca, para no
+	// copiar y cerrar en medio de una composición.
+	if (event.isComposing) return { kind: 'none' };
 
 	// Escape en dos etapas: primero limpia la búsqueda y, si ya está vacía, cierra.
 	// No depende de que haya entradas: con la lista vacía igual cierra.

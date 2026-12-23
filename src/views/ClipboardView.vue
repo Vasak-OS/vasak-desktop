@@ -6,11 +6,13 @@
  *
  * Es una superposición de capa, de la familia del centro de control: el backend
  * la construye escondida al iniciar y la muestra con el atajo. Perder el foco la
- * cierra del lado del backend (`dismiss_on_unfocus`); Escape, en cambio, lo
- * maneja la página en dos etapas (ver el teclado, abajo), así que la superficie
- * se lo deja pasar al webview (`shell_layer::page_handles_escape`). La página
- * sólo pide la lista al abrirse y la vuelve a pedir en cada apertura (la ventana
- * se esconde, nunca se destruye, así que Vue no se vuelve a montar).
+ * cierra del lado del backend (`dismiss_on_unfocus`), y también Escape cuando la
+ * búsqueda está vacía. La página sólo le reclama Escape al backend mientras la
+ * búsqueda tiene texto, para limpiarla antes de cerrar (la primera etapa; ver el
+ * teclado, abajo): así, con la búsqueda vacía o la página aún sin montar tras
+ * recargarse, Escape cierra sincrónico del lado de GTK sin ventana muerta. La
+ * página sólo pide la lista al abrirse y la vuelve a pedir en cada apertura (la
+ * ventana se esconde, nunca se destruye, así que Vue no se vuelve a montar).
  *
  * # Teclado (vasak-desktop#347)
  *
@@ -37,6 +39,7 @@ import ClipboardPreview from '@/components/clipboard/ClipboardPreview.vue';
 import {
 	clipboardClear,
 	clipboardDelete,
+	clipboardEscapeClaim,
 	clipboardHistory,
 	clipboardPick,
 	clipboardSetPinned,
@@ -55,6 +58,9 @@ const entries = ref<ClipboardEntry[]>([]);
 const filter = ref('');
 
 const isEmpty = computed(() => entries.value.length === 0);
+// Si la búsqueda tiene texto. Decide las dos etapas de Escape y, con ella, cuándo
+// la página reclama Escape al backend (ver el reclamo más abajo).
+const hasQuery = computed(() => filter.value.trim() !== '');
 // Las entradas con una operación de fijar/soltar en curso: se ignora un segundo
 // clic y el botón se deshabilita mientras tanto, para que dos clics seguidos no
 // manden el mismo valor y el segundo se pierda sin que se note.
@@ -131,13 +137,38 @@ function scrollSelectedIntoView(): void {
 	});
 }
 
-// Si el foco está en un control que ya se activa solo con Enter —un botón de la
-// fila (fijar/borrar) o el de limpiar—, ese control maneja su Enter: no lo
-// pisamos con «elegir la resaltada». Las flechas y Alt+N sí siguen siendo
-// globales (esos controles no actúan con ellas). Las filas no son focalizables,
-// así que el camino normal es con el foco en la búsqueda.
+// Si el foco está en un botón que ya se activa solo con Enter —fijar/borrar de la
+// fila, o el de limpiar—, ese botón maneja su Enter: no lo pisamos con «elegir la
+// resaltada». (Una fila enfocada no hace falta mirarla acá: `ListRow` atiende su
+// Enter y le pone `defaultPrevented`, así que el resolutor ya lo descarta.) Las
+// flechas y Alt+N sí siguen siendo globales (esos botones no actúan con ellas). El
+// camino normal es con el foco en la búsqueda, donde Enter elige la resaltada.
 function activatesOnEnter(target: EventTarget | null): boolean {
 	return target instanceof HTMLElement && (target.tagName === 'BUTTON' || target.tagName === 'A');
+}
+
+// Las filas de la librería son focalizables (Tab entra en ellas) y atienden Enter
+// por su cuenta, eligiendo la fila **enfocada**. Para que eso no discrepe del
+// resaltado, el resaltado sigue al foco: al enfocar una fila (o un botón suyo) se
+// resalta ésa. Con el foco en la búsqueda, el foco no se mueve y manda el teclado.
+function syncSelectionToFocus(event: FocusEvent): void {
+	const row = (event.target as HTMLElement | null)?.closest('[data-index]');
+	if (row instanceof HTMLElement) {
+		const index = Number(row.dataset.index);
+		if (Number.isInteger(index)) selectedIndex.value = index;
+	}
+}
+
+// Al mover el resaltado con las flechas, si el foco ya estaba en la lista (no en
+// la búsqueda) se lo lleva a la fila nueva, así Enter —que la fila enfocada
+// atiende— elige la misma que está resaltada. Enfocar ya la trae a la vista.
+function moveFocusWithSelection(): void {
+	const active = document.activeElement;
+	if (!(active instanceof HTMLElement) || listEl.value?.contains(active) !== true) return;
+	void nextTick().then(() => {
+		const row = listEl.value?.querySelector(`[data-index="${selectedIndex.value}"]`);
+		if (row instanceof HTMLElement) row.focus();
+	});
 }
 
 // El teclado sobre la lista. Qué hace cada tecla lo decide `resolveClipboardKey`
@@ -147,7 +178,7 @@ function onKeydown(event: KeyboardEvent): void {
 	const action = resolveClipboardKey(event, {
 		length: flat.value.length,
 		index: selectedIndex.value,
-		hasQuery: filter.value.trim() !== '',
+		hasQuery: hasQuery.value,
 		// Todavía no hay filtros por tipo: el gancho de Tab queda listo (#347).
 		filterCount: 0,
 	});
@@ -162,6 +193,7 @@ function onKeydown(event: KeyboardEvent): void {
 		case 'move':
 			event.preventDefault();
 			selectedIndex.value = action.index;
+			moveFocusWithSelection();
 			scrollSelectedIntoView();
 			return;
 		case 'pick':
@@ -237,9 +269,21 @@ async function clearAll(): Promise<void> {
 	}
 }
 
-// Al cambiar la búsqueda la lista se rehace: se vuelve a resaltar la primera.
+// Reclama o suelta Escape en el backend según la búsqueda tenga texto. La
+// superficie de capa sólo le pasa Escape al webview mientras está reclamado; con
+// la búsqueda vacía lo suelta y Escape cierra del lado de GTK (ver el servicio).
+// Se dispara sólo en los cruces vacío↔con-texto, no en cada tecla.
+watch(hasQuery, (has) => {
+	void clipboardEscapeClaim(has).catch((error) =>
+		logError('[clipboard] no se pudo (re)clamar Escape', error)
+	);
+});
+
+// Al cambiar la búsqueda la lista se rehace: se vuelve a resaltar la primera y se
+// la trae a la vista (la lista pudo quedar scrolleada de antes).
 watch(filter, () => {
 	selectedIndex.value = 0;
+	scrollSelectedIntoView();
 });
 
 // Si la lista se achica —borrar, soltar un fijado, filtrar— el resaltado no puede
@@ -256,9 +300,20 @@ watch(
 // esconde, no se destruye—, así que alcanza con montar y desmontar.
 onMounted(() => {
 	document.addEventListener('keydown', onKeydown);
+	// Arranca sin reclamar Escape (la búsqueda nace vacía): GTK cierra. Esto
+	// también resetea cualquier reclamo viejo de una apertura anterior tras
+	// recargar la página, para que Escape no quede atrapado por el webview recién
+	// montado antes de que el watch se ponga al día.
+	void clipboardEscapeClaim(false).catch((error) =>
+		logError('[clipboard] no se pudo soltar Escape al montar', error)
+	);
 });
 onBeforeUnmount(() => {
 	document.removeEventListener('keydown', onKeydown);
+	// Suelta Escape al desmontar, para no dejar el reclamo colgado.
+	void clipboardEscapeClaim(false).catch((error) =>
+		logError('[clipboard] no se pudo soltar Escape al desmontar', error)
+	);
 });
 
 // Primer montaje (se abre por primera vez) y cada apertura posterior.
@@ -269,7 +324,11 @@ useSharedEvent('window-shown', () => {
 	filter.value = '';
 	selectedIndex.value = 0;
 	now.value = Date.now();
-	void refresh();
+	// Al reabrirse, la lista conserva el scroll de antes (la superficie se esconde,
+	// no se destruye). Se trae la resaltada (la primera) a la vista recién cuando
+	// `refresh` trajo la lista, porque `scrollSelectedIntoView` corre en el próximo
+	// tick y sin la lista nueva no encontraría la fila.
+	void refresh().then(scrollSelectedIntoView);
 });
 </script>
 
@@ -298,7 +357,13 @@ useSharedEvent('window-shown', () => {
     <div v-if="isEmpty" class="flex flex-1 min-h-0 items-center justify-center">
       <EmptyState :title="t('views.clipboard.empty')" icon="edit-paste" />
     </div>
-    <div v-else ref="listEl" class="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2" data-list>
+    <div
+      v-else
+      ref="listEl"
+      class="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2"
+      data-list
+      @focusin="syncSelectionToFocus"
+    >
       <section
         v-for="group in groups"
         :key="group.bucket"

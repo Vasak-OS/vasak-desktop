@@ -12,6 +12,7 @@ const key = (init: Partial<ClipboardKeyEvent> & { key: string }): ClipboardKeyEv
 	ctrlKey: false,
 	metaKey: false,
 	defaultPrevented: false,
+	isComposing: false,
 	...init,
 });
 const state = (over: Partial<ClipboardKeyState> = {}): ClipboardKeyState => ({
@@ -194,6 +195,31 @@ describe('el teclado del historial del portapapeles', () => {
 					resolveClipboardKey(key({ key: 'Tab', [mod]: true }), state({ filterCount: 3 }))
 				).toEqual(none);
 			}
+		});
+	});
+
+	describe('composición de un IME', () => {
+		test('Enter que confirma un candidato no elige', () => {
+			expect(resolveClipboardKey(key({ key: 'Enter', isComposing: true }), state())).toEqual(none);
+		});
+		test('nada se atiende mientras se compone: flechas, Escape ni Alt+1', () => {
+			for (const init of [
+				{ key: 'ArrowDown' },
+				{ key: 'ArrowUp' },
+				{ key: 'Escape' },
+				{ key: '1', code: 'Digit1', altKey: true },
+			]) {
+				expect(
+					resolveClipboardKey(key({ ...init, isComposing: true }), state({ hasQuery: true }))
+				).toEqual(none);
+			}
+		});
+		test('fuera de la composición Enter sigue eligiendo', () => {
+			expect(resolveClipboardKey(key({ key: 'Enter', isComposing: false }), state())).toEqual({
+				kind: 'pick',
+				index: 0,
+				paste: true,
+			});
 		});
 	});
 
