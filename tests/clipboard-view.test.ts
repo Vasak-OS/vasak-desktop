@@ -20,7 +20,7 @@ const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
 type Internals = { invoke: (cmd: string, args: unknown) => Promise<unknown> };
 
 /** Lo que el backend de mentira tiene en el historial. La prueba lo cambia. */
-let history: Array<{ id: number; text: string }> = [];
+let history: Array<{ id: number; text: string; created?: number }> = [];
 
 const settle = async () => {
 	for (let i = 0; i < 6; i++) await nextTick();
@@ -98,6 +98,51 @@ describe('la lista y el filtro', () => {
 		];
 		const view = await mountView();
 		expect(rows(view)).toHaveLength(2);
+		view.unmount();
+	});
+});
+
+describe('el agrupado por día', () => {
+	// Instantes calculados desde la medianoche local de hoy, para que no dependan
+	// de la hora a la que corra la prueba.
+	const todayStart = () => {
+		const date = new Date();
+		date.setHours(0, 0, 0, 0);
+		return date.getTime();
+	};
+	const daysAgo = (days: number) => {
+		const date = new Date(todayStart());
+		date.setDate(date.getDate() - days);
+		return date.getTime();
+	};
+
+	test('reparte las filas en Hoy, Ayer y Antes, con un encabezado por grupo y en ese orden', async () => {
+		history = [
+			{ id: 5, text: 'de hoy A', created: todayStart() },
+			{ id: 4, text: 'de hoy B', created: todayStart() },
+			{ id: 3, text: 'de ayer', created: todayStart() - 1 },
+			{ id: 2, text: 'de la semana pasada', created: daysAgo(7) },
+			{ id: 1, text: 'sin fecha' },
+		];
+		const view = await mountView();
+
+		const groups = view.findAll('[data-group]');
+		expect(groups.map((g) => g.attributes('data-bucket'))).toEqual(['today', 'yesterday', 'before']);
+		expect(groups.every((g) => g.find('h2').exists())).toBe(true);
+		const rowTexts = (bucket: string) =>
+			view.find(`[data-bucket="${bucket}"]`).findAll('[role="button"]').map((r) => r.text());
+		expect(rowTexts('today')).toEqual(['de hoy A', 'de hoy B']);
+		expect(rowTexts('yesterday')).toEqual(['de ayer']);
+		expect(rowTexts('before')).toEqual(['de la semana pasada', 'sin fecha']);
+		expect(rows(view)).toHaveLength(5);
+		view.unmount();
+	});
+
+	test('no dibuja encabezados de los grupos vacíos', async () => {
+		history = [{ id: 1, text: 'sólo hoy', created: todayStart() }];
+		const view = await mountView();
+		expect(view.findAll('[data-group]').map((g) => g.attributes('data-bucket'))).toEqual(['today']);
+		expect(view.findAll('h2')).toHaveLength(1);
 		view.unmount();
 	});
 });

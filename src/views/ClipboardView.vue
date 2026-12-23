@@ -13,6 +13,10 @@
  * Al elegir una entrada se pone en el portapapeles y se cierra. El texto se
  * clasifica (enlace/color/código/texto) para la vista previa (`ClipboardPreview`,
  * vasak-desktop#345); la captura de imágenes queda para un seguimiento.
+ *
+ * La lista se agrupa por día —Hoy / Ayer / Antes (vasak-desktop#349)— con la
+ * fecha que el backend le pone a cada entrada; el agrupado vive puro en
+ * `clipboard-groups.ts` y acá sólo se dibuja cada grupo con su encabezado.
  */
 import { useI18n } from '@vasakgroup/tauri-plugin-i18n';
 import { EmptyState, ListRow, SearchField, ThemeIcon } from '@vasakgroup/vue-libvasak';
@@ -25,6 +29,7 @@ import {
 	hideClipboard,
 } from '@/services/clipboard.service';
 import { type ClipboardEntry, filterEntries } from '@/tools/clipboard-filter';
+import { groupByDay } from '@/tools/clipboard-groups';
 import { describe } from '@/tools/clipboard-kind';
 import { useSharedEvent } from '@/tools/event.bus';
 import { logError } from '@/utils/logger';
@@ -35,7 +40,22 @@ const entries = ref<ClipboardEntry[]>([]);
 const filter = ref('');
 
 const isEmpty = computed(() => entries.value.length === 0);
-const shown = computed(() => filterEntries(entries.value, filter.value).map(describe));
+// El instante con que se agrupa. `Date.now()` no es reactivo, así que se guarda
+// en un ref y se vuelve a muestrear en cada apertura (`window-shown`): la
+// superposición se esconde y se vuelve a mostrar, no se destruye, y en cada
+// apertura los grupos se reevalúan con la hora de ese momento. (Quedarse abierta
+// cruzando la medianoche local sin reabrirse es el único caso que no cubre; para
+// un selector efímero que se cierra al perder el foco no vale un temporizador.)
+const now = ref(Date.now());
+// La lista filtrada, agrupada por día (Hoy/Ayer/Antes) y ya clasificada por tipo
+// para la vista previa. El agrupado es puro y toma «ahora» como parámetro para
+// probar los bordes de la medianoche sin el reloj.
+const groups = computed(() =>
+	groupByDay(filterEntries(entries.value, filter.value), now.value).map((group) => ({
+		bucket: group.bucket,
+		entries: group.entries.map(describe),
+	}))
+);
 
 async function refresh(): Promise<void> {
 	try {
@@ -70,6 +90,7 @@ async function clearAll(): Promise<void> {
 void refresh(); // NOSONAR
 useSharedEvent('window-shown', () => {
 	filter.value = '';
+	now.value = Date.now();
 	void refresh();
 });
 </script>
@@ -99,15 +120,26 @@ useSharedEvent('window-shown', () => {
     <div v-if="isEmpty" class="flex flex-1 min-h-0 items-center justify-center">
       <EmptyState :title="t('views.clipboard.empty')" icon="edit-paste" />
     </div>
-    <div v-else class="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1" data-list>
-      <ListRow
-        v-for="entry in shown"
-        :key="entry.id"
-        role="button"
-        @click="pick(entry.id)"
+    <div v-else class="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2" data-list>
+      <section
+        v-for="group in groups"
+        :key="group.bucket"
+        class="flex flex-col gap-1"
+        data-group
+        :data-bucket="group.bucket"
       >
-        <ClipboardPreview :entry="entry" />
-      </ListRow>
+        <h2 class="px-1 text-label-xs text-tx-muted">
+          {{ t(`views.clipboard.groups.${group.bucket}`) }}
+        </h2>
+        <ListRow
+          v-for="entry in group.entries"
+          :key="entry.id"
+          role="button"
+          @click="pick(entry.id)"
+        >
+          <ClipboardPreview :entry="entry" />
+        </ListRow>
+      </section>
     </div>
   </main>
 </template>

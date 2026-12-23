@@ -13,6 +13,8 @@ export { clipboardClear, clipboardHistory, clipboardPick, hideClipboard } from '
 export { type ClipboardEntry, filterEntries } from '../../src/tools/clipboard-filter';
 // El clasificador también es puro y el de verdad: la vista pide `describe`.
 export { describe } from '../../src/tools/clipboard-kind';
+// El agrupado por día también es puro y el de verdad: la vista pide `groupByDay`.
+export { groupByDay } from '../../src/tools/clipboard-groups';
 
 /** Los manejadores que registró la vista; la prueba los dispara. */
 export const shownHandlers: Array<() => void> = [];

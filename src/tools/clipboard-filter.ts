@@ -2,6 +2,12 @@
 export interface ClipboardEntry {
 	id: number;
 	text: string;
+	/**
+	 * Cuándo entró al portapapeles: ms desde la época (vasak-desktop#349). El
+	 * backend siempre la fecha; es opcional para que una entrada vieja sin fecha
+	 * degrade sin romper (el agrupado por día la trata como «Antes»).
+	 */
+	created?: number;
 }
 
 /**
