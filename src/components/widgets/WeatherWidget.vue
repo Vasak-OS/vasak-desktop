@@ -177,24 +177,33 @@ const tiles = computed(() =>
 );
 
 /**
- * La escena del fondo dinámico (vasak-desktop#341): la condición del día y si es
- * de día o de noche. El día y la noche salen del sol del lugar —el amanecer y el
- * atardecer de #339, en la zona del lugar (#357)— para hoy, y de la cara del día
- * (`day.isDay`, la que elige el icono) para el resto. El gradiente de cada escena
- * vive en el `<style>` de abajo, derivado del esquema de VasakOS.
+ * Si el día que se muestra va en su cara diurna, para el fondo y el icono a la vez
+ * (vasak-desktop#341). Para hoy lo decide el sol del lugar —el amanecer y el
+ * atardecer de #339 leídos en la zona del lugar (#357)—; para otro día, la cara que
+ * ya trae (`day.isDay`). El mismo valor pinta el fondo y elige el icono, así nunca
+ * se contradicen: un fondo de noche con un sol, por ejemplo, si el `is_day` guardado
+ * quedó viejo al cruzar el atardecer.
  */
-const scene = computed(() => {
-	const current = day.value;
-	if (!current) return '';
-	const daylight = weatherDaylight({
-		isToday: current.date === today.value,
-		fallback: current.isDay,
-		now: weatherNow.value,
-		sunrise: current.sunrise,
-		sunset: current.sunset,
-	});
-	return weatherScene(current.code, daylight);
-});
+const sceneDaylight = computed(() =>
+	day.value === null
+		? true
+		: weatherDaylight({
+				isToday: day.value.date === today.value,
+				fallback: day.value.isDay,
+				now: weatherNow.value,
+				sunrises: forecast.value?.daily?.sunrise,
+				sunsets: forecast.value?.daily?.sunset,
+			})
+);
+
+/**
+ * La escena del fondo dinámico (vasak-desktop#341): la condición del día y su cara
+ * de día o de noche. El gradiente de cada escena vive en el `<style>` de abajo,
+ * derivado del esquema de VasakOS.
+ */
+const scene = computed(() =>
+	day.value === null ? '' : weatherScene(day.value.code, sceneDaylight.value)
+);
 
 /** Hay con qué dibujar cuando el día del pronóstico está. */
 const listo = computed(() => day.value !== null);
@@ -303,7 +312,7 @@ const layout = computed(() =>
         :class="layout.compactRow ? 'flex-1' : 'flex-col justify-center text-center'"
       >
         <ThemeIcon
-          :name="weatherIcon(day.code, day.isDay)"
+          :name="weatherIcon(day.code, sceneDaylight)"
           class="shrink-0"
           :style="layout.compactRow ? 'width: 26cqmin; height: 26cqmin' : 'width: 22cqmin; height: 22cqmin'"
         />

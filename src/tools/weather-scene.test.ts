@@ -9,8 +9,6 @@ import { isDaytime, weatherDaylight, weatherGroup, weatherScene } from '@/tools/
  * la máquina.
  */
 const wall = (h: number, min = 0): Date => new Date(Date.UTC(2026, 5, 15, h, min, 0));
-const SUNRISE = '2026-06-15T07:30';
-const SUNSET = '2026-06-15T18:45';
 
 describe('el grupo de condición de un código de Open-Meteo', () => {
 	test('0 y 1 son despejado', () => {
@@ -65,6 +63,14 @@ describe('el grupo de condición de un código de Open-Meteo', () => {
 		expect(weatherGroup(Number.POSITIVE_INFINITY)).toBe('clouds');
 		expect(weatherGroup(50)).toBe('clouds');
 	});
+
+	test('un código fuera de rango o que el servicio no emite cae a nublado', () => {
+		for (const code of [-1, 70, 83, 84, 100]) {
+			expect(weatherGroup(code)).toBe('clouds');
+		}
+		expect(weatherScene(70, true)).toBe('clouds-day');
+		expect(weatherScene(100, false)).toBe('clouds-night');
+	});
 });
 
 describe('la escena de la tarjeta', () => {
@@ -88,59 +94,98 @@ describe('la escena de la tarjeta', () => {
 });
 
 describe('si ahora es de día en el lugar', () => {
-	test('antes del amanecer es de noche', () => {
-		expect(isDaytime(wall(7, 29), SUNRISE, SUNSET)).toBe(false);
-		expect(isDaytime(wall(3), SUNRISE, SUNSET)).toBe(false);
+	const SUNRISES = ['2026-06-15T07:30'];
+	const SUNSETS = ['2026-06-14T18:44', '2026-06-15T18:45'];
+
+	test('antes del primer evento del sol no se sabe', () => {
+		expect(isDaytime(wall(3), ['2026-06-15T07:30'], ['2026-06-15T18:45'])).toBeNull();
 	});
 
-	test('justo en el amanecer ya es de día (inclusive)', () => {
-		expect(isDaytime(wall(7, 30), SUNRISE, SUNSET)).toBe(true);
+	test('con el atardecer de ayer a la vista, antes del amanecer es de noche', () => {
+		expect(isDaytime(wall(7, 29), SUNRISES, SUNSETS)).toBe(false);
+		expect(isDaytime(wall(3), SUNRISES, SUNSETS)).toBe(false);
+	});
+
+	test('justo en el amanecer ya es de día', () => {
+		expect(isDaytime(wall(7, 30), SUNRISES, SUNSETS)).toBe(true);
 	});
 
 	test('al mediodía es de día', () => {
-		expect(isDaytime(wall(12), SUNRISE, SUNSET)).toBe(true);
+		expect(isDaytime(wall(12), SUNRISES, SUNSETS)).toBe(true);
 	});
 
-	test('justo en el atardecer ya es de noche (exclusive)', () => {
-		expect(isDaytime(wall(18, 44), SUNRISE, SUNSET)).toBe(true);
-		expect(isDaytime(wall(18, 45), SUNRISE, SUNSET)).toBe(false);
+	test('un minuto antes del atardecer es de día', () => {
+		expect(isDaytime(wall(18, 44), SUNRISES, SUNSETS)).toBe(true);
+	});
+
+	test('justo en el atardecer ya es de noche', () => {
+		expect(isDaytime(wall(18, 45), SUNRISES, SUNSETS)).toBe(false);
 	});
 
 	test('después del atardecer es de noche', () => {
-		expect(isDaytime(wall(22), SUNRISE, SUNSET)).toBe(false);
+		expect(isDaytime(wall(22), SUNRISES, SUNSETS)).toBe(false);
 	});
 
-	test('una hora de sol que no se puede leer da null', () => {
-		expect(isDaytime(wall(12), 'mañana', SUNSET)).toBeNull();
-		expect(isDaytime(wall(12), SUNRISE, '')).toBeNull();
-		expect(isDaytime(wall(12), null, SUNSET)).toBeNull();
-		expect(isDaytime(wall(12), SUNRISE, undefined)).toBeNull();
+	test('si un amanecer y un atardecer caen en el mismo instante, gana la noche', () => {
+		expect(isDaytime(wall(10), ['2026-06-15T10:00'], ['2026-06-15T10:00'])).toBe(false);
+	});
+
+	test('el tramo de luz polar que cruza la medianoche sigue siendo de día', () => {
+		const now = new Date(Date.UTC(2026, 11, 24, 0, 0));
+		const sunrises = ['2026-12-23T02:20', '2026-12-24T02:23'];
+		const sunsets = ['2026-12-24T00:07', '2026-12-25T00:07'];
+		// El último evento que ya ocurrió es el amanecer del 23: sigue de día...
+		expect(isDaytime(now, sunrises, sunsets)).toBe(true);
+		// ...y pasado el atardecer del 24 a las 00:07 ya es de noche.
+		expect(isDaytime(new Date(Date.UTC(2026, 11, 24, 0, 8)), sunrises, sunsets)).toBe(false);
+	});
+
+	test('las horas que no se pueden leer y los arreglos vacíos dan null', () => {
+		expect(isDaytime(wall(12), ['mañana'], ['', null, undefined])).toBeNull();
+		expect(isDaytime(wall(12), [], [])).toBeNull();
+		expect(isDaytime(wall(12), [null], [undefined])).toBeNull();
+	});
+
+	test('una hora ilegible se ignora y las otras deciden', () => {
+		expect(isDaytime(wall(12), ['mañana', '2026-06-15T07:30'], [null])).toBe(true);
 	});
 });
 
 describe('el día o la noche del fondo según el día que se muestra', () => {
+	const sun = { sunrises: ['2026-06-15T07:30'], sunsets: ['2026-06-14T18:44', '2026-06-15T18:45'] };
+
 	test('hoy decide el sol del lugar, de día y de noche, aunque el fallback diga otra cosa', () => {
-		const sun = { sunrise: SUNRISE, sunset: SUNSET };
 		expect(weatherDaylight({ isToday: true, fallback: false, now: wall(12), ...sun })).toBe(true);
 		expect(weatherDaylight({ isToday: true, fallback: true, now: wall(22), ...sun })).toBe(false);
 	});
 
-	test('hoy sin horas de sol cae al fallback', () => {
+	test('hoy sin eventos del sol, o sin ninguno anterior a ahora, cae al fallback', () => {
 		expect(weatherDaylight({ isToday: true, fallback: true, now: wall(22) })).toBe(true);
 		expect(weatherDaylight({ isToday: true, fallback: false, now: wall(12) })).toBe(false);
+		expect(
+			weatherDaylight({ isToday: true, fallback: true, now: wall(12), sunrises: [], sunsets: [] })
+		).toBe(true);
+		expect(
+			weatherDaylight({
+				isToday: true,
+				fallback: false,
+				now: wall(3),
+				sunrises: ['2026-06-15T07:30'],
+				sunsets: ['2026-06-15T18:45'],
+			})
+		).toBe(false);
 		expect(
 			weatherDaylight({
 				isToday: true,
 				fallback: true,
-				now: wall(22),
-				sunrise: 'x',
-				sunset: SUNSET,
+				now: wall(3),
+				sunrises: ['2026-06-15T07:30'],
+				sunsets: ['2026-06-15T18:45'],
 			})
 		).toBe(true);
 	});
 
 	test('otro día ignora el sol y usa el fallback', () => {
-		const sun = { sunrise: SUNRISE, sunset: SUNSET };
 		expect(weatherDaylight({ isToday: false, fallback: true, now: wall(22), ...sun })).toBe(true);
 		expect(weatherDaylight({ isToday: false, fallback: false, now: wall(12), ...sun })).toBe(false);
 	});
