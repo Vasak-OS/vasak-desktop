@@ -439,8 +439,19 @@ pub fn forget(id: u64) -> bool {
 }
 
 /// Una copia del historial, de la más reciente a la más vieja.
+///
+/// La antigüedad es un plazo de guardado, no sólo un disparador en cada copia: una
+/// entrada vencida no debe seguir visible aunque nadie haya copiado nada desde que
+/// venció. Por eso se poda por antigüedad **al listar** —así el límite rige aunque
+/// la sesión quede inactiva— y, si algo cambió, se vuelca. Con la retención efímera
+/// (`max_age_days == 0`, lo normal) es un no-op y no toca el disco.
 pub fn snapshot() -> Vec<Entry> {
-    lock().ring.iter().cloned().collect()
+    let mut guard = lock();
+    let store = &mut *guard;
+    if drop_expired(&mut store.ring, store.policy.max_age_days, now_ms()) {
+        store.save();
+    }
+    store.ring.iter().cloned().collect()
 }
 
 /// El texto de la entrada `id`, si sigue en el historial.
@@ -559,6 +570,27 @@ pub fn set_policy(policy: RetentionPolicy) {
 /// Si ahora mismo el historial se está escribiendo a disco.
 pub fn is_persisting() -> bool {
     lock().db.is_some()
+}
+
+/// Siembra el estado global directamente, **sin** aplicar retención ni enganchar
+/// disco. Sólo para pruebas: toda vía pública de siembra (`enable_persistence`,
+/// `adopt_persistence`, `set_policy`) aplica retención al entrar, así que ninguna
+/// deja una entrada ya vencida en el anillo. Esto permite comprobar que `snapshot`
+/// la poda al listar.
+#[cfg(test)]
+pub fn seed_for_test(
+    ring: VecDeque<Entry>,
+    hidden: HashSet<String>,
+    next_id: u64,
+    policy: RetentionPolicy,
+) {
+    let mut guard = lock();
+    let store = &mut *guard;
+    store.ring = ring;
+    store.hidden = hidden;
+    store.next_id = next_id;
+    store.policy = policy;
+    store.db = None;
 }
 
 #[cfg(test)]

@@ -843,6 +843,34 @@ mod persistence_tests {
         assert!(esc.textos_en_disco().is_empty());
     }
 
+    #[test]
+    fn listar_el_historial_no_devuelve_lo_vencido_aunque_nadie_haya_copiado() {
+        let _serie = en_serie();
+        let _esc = Escenario::nuevo();
+        let ahora = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        // Una entrada que venció estando ya guardada, sin que nada la podara.
+        let ring: std::collections::VecDeque<_> = vec![
+            entrada(2, "fresca", ahora, false),
+            entrada(1, "vencida", 1, false),
+        ]
+        .into();
+        store::seed_for_test(
+            ring,
+            HashSet::new(),
+            3,
+            store::RetentionPolicy {
+                cap: 25,
+                max_age_days: 1,
+            },
+        );
+
+        let textos: Vec<String> = store::snapshot().into_iter().map(|e| e.text).collect();
+        assert_eq!(textos, ["fresca"]);
+    }
+
     // ── Archivos de la base: borrado, cuarentena y recuperación ──────────────
 
     fn basura(path: &std::path::Path) {
