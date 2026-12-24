@@ -17,6 +17,7 @@ export {
 	relativeDayLabel,
 	toCalendarEntry,
 	upcomingHours,
+	wallDate,
 	weatherIcon,
 	weatherRings,
 } from '../../src/tools/date-board';

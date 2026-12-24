@@ -149,43 +149,83 @@ export interface ForecastData {
 }
 
 /**
- * «Ahora» en la zona horaria del lugar del pronóstico, como fecha de pared.
+ * «Ahora» en la zona horaria del lugar del pronóstico, con las cifras de pared en
+ * los campos **UTC** de la fecha.
  *
- * Con `timezone=auto` las horas del pronóstico llegan en la zona del lugar, y
- * `localHour` las arma en la zona del reloj de la máquina para poder compararlas.
- * Si el lugar elegido está en otra zona, el instante de la máquina —`now`— cae
- * en otra hora de pared que esas horas, y el arco y el día de «hoy» se resaltaban
- * corridos (vasak-desktop#357).
+ * Con `timezone=auto` las horas del pronóstico llegan en la zona del lugar. Si el
+ * lugar elegido está en otra zona, el instante de la máquina —`now`— cae en otra
+ * hora de pared que esas horas, y el arco y el día de «hoy» se resaltaban corridos
+ * (vasak-desktop#357).
  *
- * Esto corre `now` por el desfase del lugar y rearma la fecha con esas cifras de
- * pared, de la misma forma que `localHour` arma las del pronóstico: así las dos
- * quedan en el mismo marco y la comparación por `getTime()` y por `toIsoDate`
- * vuelve a ser correcta. Sin desfase —un pronóstico viejo, o la máquina sin red
- * al arrancar— se devuelve `now` tal cual: es el comportamiento de antes, que
- * para la ubicación automática ya era correcto.
+ * Esto corre `now` por el desfase del lugar y guarda las cifras de pared en los
+ * campos UTC —`Date.UTC`, no `new Date(y, m, d, …)`—. UTC no tiene horario de
+ * verano, así que no hay hora de pared inexistente ni repetida: dos horas
+ * distintas del pronóstico nunca colapsan en la misma, cosa que sí pasaba al
+ * rearmarlas en la zona de la máquina si esa zona estaba en su salto de horario de
+ * verano. `wallDate` y `hourIndexOf` leen estas cifras por UTC. Sin desfase —un
+ * pronóstico viejo, o la máquina sin red al arrancar— se usan las cifras del reloj
+ * de la máquina: es el comportamiento de antes, correcto para la ubicación
+ * automática.
  */
 export function placeNow(weather: ForecastData | null | undefined, now: Date): Date {
 	const offset = weather?.utc_offset_seconds;
-	if (typeof offset !== 'number' || !Number.isFinite(offset)) return now;
+	if (typeof offset !== 'number' || !Number.isFinite(offset)) {
+		return new Date(
+			Date.UTC(
+				now.getFullYear(),
+				now.getMonth(),
+				now.getDate(),
+				now.getHours(),
+				now.getMinutes(),
+				now.getSeconds()
+			)
+		);
+	}
 	const wall = new Date(now.getTime() + offset * 1000);
 	return new Date(
-		wall.getUTCFullYear(),
-		wall.getUTCMonth(),
-		wall.getUTCDate(),
-		wall.getUTCHours(),
-		wall.getUTCMinutes(),
-		wall.getUTCSeconds()
+		Date.UTC(
+			wall.getUTCFullYear(),
+			wall.getUTCMonth(),
+			wall.getUTCDate(),
+			wall.getUTCHours(),
+			wall.getUTCMinutes(),
+			wall.getUTCSeconds()
+		)
 	);
 }
 
 /**
- * Una hora de Open-Meteo como fecha de pared.
+ * El día de pared de un «ahora» de `placeNow`, como `IsoDate`.
+ *
+ * Las cifras de pared viven en los campos UTC (ver `placeNow`); se arma con ellas
+ * una medianoche local —donde no hay salto de horario de verano— para reusar
+ * `toIsoDate` sin que la zona de la máquina las corra.
+ */
+export function wallDate(now: Date): IsoDate {
+	return toIsoDate(new Date(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+}
+
+/** La clave «AAAA-MM-DDThh» de pared de un «ahora» de `placeNow`, leída por UTC. */
+function wallHourKey(now: Date): string {
+	const pad = (value: number) => String(value).padStart(2, '0');
+	return `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())}T${pad(now.getUTCHours())}`;
+}
+
+/** La misma clave «AAAA-MM-DDThh» de una hora del pronóstico, o `null`. */
+function forecastHourKey(value: string): string | null {
+	return /^\d{4}-\d{2}-\d{2}T\d{2}/.exec(value)?.[0] ?? null;
+}
+
+/**
+ * Una hora de Open-Meteo como fecha de pared, **sólo para mostrar**.
  *
  * Con `timezone=auto` las horas llegan sin zona («2026-03-22T22:00»), en la del
- * lugar. Se arma por partes —en la zona de la máquina— porque `new Date("…T22:00")`
- * sin zona lo lee bien en local, pero `"2026-03-22"` lo leería en UTC. Es el mismo
- * marco en que `placeNow` deja «ahora», así que ambas horas se comparan sin
- * importar en qué zona esté el lugar elegido.
+ * lugar. Se arma por partes en la zona de la máquina porque `HourlyForecast` las
+ * formatea con la zona de la máquina: así la etiqueta muestra la hora del lugar.
+ * El emparejamiento de «la hora en curso» NO usa esto —va por clave de texto, ver
+ * `hourIndexOf`—, porque rearmar en la zona de la máquina colapsa dos horas en el
+ * salto de horario de verano; la etiqueta sólo puede verse corrida esa única hora
+ * del salto, límite de formateo de la librería.
  */
 function localHour(value: string): Date | null {
 	const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
@@ -199,13 +239,16 @@ function localHour(value: string): Date | null {
 	);
 }
 
-/** En qué posición de `hourly.time` está la hora en curso, o −1. */
+/**
+ * En qué posición de `hourly.time` está la hora en curso del lugar, o −1.
+ *
+ * Empareja por la clave de pared «AAAA-MM-DDThh» (ver `wallHourKey`), no por
+ * instante: así no depende de la zona de la máquina ni de su salto de horario de
+ * verano, donde rearmar las horas colapsaba dos del pronóstico en una.
+ */
 function hourIndexOf(weather: ForecastData | null | undefined, now: Date): number {
-	const thisHour = new Date(now);
-	thisHour.setMinutes(0, 0, 0);
-	return (weather?.hourly?.time ?? []).findIndex(
-		(time) => localHour(time)?.getTime() === thisHour.getTime()
-	);
+	const key = wallHourKey(now);
+	return (weather?.hourly?.time ?? []).findIndex((time) => forecastHourKey(time) === key);
 }
 
 /** Cuántas horas van en el arco: la actual y las seis que siguen. Con nueve, en la columna de 330 px del centro se pisaban. */
@@ -315,7 +358,7 @@ export function dayWeather(
 	};
 	const current = weather.current;
 
-	if (date === toIsoDate(now) && typeof current?.temperature_2m === 'number') {
+	if (date === wallDate(now) && typeof current?.temperature_2m === 'number') {
 		const hourIndex = hourIndexOf(weather, now);
 		return {
 			date,

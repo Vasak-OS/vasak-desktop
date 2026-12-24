@@ -43,6 +43,7 @@ import {
 	relativeDayLabel,
 	toCalendarEntry,
 	upcomingHours,
+	wallDate,
 	weatherIcon,
 	weatherRings,
 } from '@/tools/date-board';
@@ -133,7 +134,7 @@ const forecast = computed(() => weather.value as ForecastData | null);
 // con una ciudad lejana (vasak-desktop#357). El calendario, los eventos y el
 // reloj grande siguen con la hora local —son del usuario, no del lugar elegido—.
 const weatherNow = computed(() => placeNow(forecast.value, now.value));
-const weatherToday = computed<IsoDate>(() => toIsoDate(weatherNow.value));
+const weatherToday = computed<IsoDate>(() => wallDate(weatherNow.value));
 /** El día del clima; `null` es «hoy» en la zona del lugar. */
 const weatherDay = computed<IsoDate>(() => selected.value ?? weatherToday.value);
 

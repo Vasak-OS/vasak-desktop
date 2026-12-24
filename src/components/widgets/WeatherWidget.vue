@@ -7,7 +7,6 @@ import {
 	parseIsoDate,
 	SegmentedControl,
 	ThemeIcon,
-	toIsoDate,
 } from '@vasakgroup/vue-libvasak';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import WeatherPlacePicker from '@/components/widgets/WeatherPlacePicker.vue';
@@ -16,6 +15,7 @@ import {
 	dayWeather,
 	type ForecastData,
 	placeNow,
+	wallDate,
 	weatherIcon,
 	weatherRings,
 } from '@/tools/date-board';
@@ -72,14 +72,23 @@ onUnmounted(() => {
 // reloj de la máquina: con una ciudad lejana, el clima de «hoy» y su hora se
 // resaltan contra la hora del lugar elegido (vasak-desktop#357).
 const weatherNow = computed(() => placeNow(forecast.value, now.value));
-const today = computed<IsoDate>(() => toIsoDate(weatherNow.value));
+const today = computed<IsoDate>(() => wallDate(weatherNow.value));
 /** El día elegido; `null` es hoy. En la variante de hoy no se mueve. */
 const selected = ref<IsoDate | null>(null);
-const weatherDay = computed<IsoDate>(() => selected.value ?? today.value);
-const day = computed(() => dayWeather(forecast.value, weatherDay.value, weatherNow.value));
 
 /** Los días del pronóstico, para las flechas y las tarjetas pasantes. */
 const days = computed<IsoDate[]>(() => (forecast.value?.daily?.time ?? []) as IsoDate[]);
+
+/**
+ * El día del clima; `null` es hoy. Si el día elegido en una ciudad anterior no
+ * está en el pronóstico de la actual —las ventanas de siete días se corren cuando
+ * las dos ciudades no comparten la fecha local—, se cae a hoy: si no, el widget se
+ * quedaba en «cargando» sin controles hasta elegir otra ciudad.
+ */
+const weatherDay = computed<IsoDate>(() =>
+	selected.value !== null && days.value.includes(selected.value) ? selected.value : today.value
+);
+const day = computed(() => dayWeather(forecast.value, weatherDay.value, weatherNow.value));
 
 function pick(date: IsoDate): void {
 	if (soloHoy.value) return;
