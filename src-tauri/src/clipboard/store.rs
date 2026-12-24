@@ -860,4 +860,135 @@ mod tests {
         assert_eq!(ring.len(), 2);
         assert!(!ring.iter().any(|e| e.text == "a"));
     }
+
+    // ── Retención (vasak-desktop#344) ────────────────────────────────────────
+
+    const DIA: u64 = 86_400_000;
+
+    fn e(id: u64, text: &str, created: u64, pinned: bool) -> Entry {
+        Entry {
+            id,
+            text: text.into(),
+            created,
+            pinned,
+        }
+    }
+
+    fn textos(ring: &VecDeque<Entry>) -> Vec<&str> {
+        ring.iter().map(|entry| entry.text.as_str()).collect()
+    }
+
+    #[test]
+    fn drop_expired_echa_lo_vencido_y_deja_lo_fresco() {
+        let now = 100 * DIA;
+        let mut ring: VecDeque<Entry> = vec![
+            e(2, "fresca", now - DIA, false),
+            e(1, "vencida", now - 31 * DIA, false),
+        ]
+        .into();
+        assert!(drop_expired(&mut ring, 30, now));
+        assert_eq!(textos(&ring), ["fresca"]);
+    }
+
+    #[test]
+    fn drop_expired_no_toca_lo_fijado_aunque_este_vencido() {
+        let now = 100 * DIA;
+        let mut ring: VecDeque<Entry> = vec![
+            e(2, "fija vieja", now - 90 * DIA, true),
+            e(1, "suelta vieja", now - 90 * DIA, false),
+        ]
+        .into();
+        assert!(drop_expired(&mut ring, 30, now));
+        assert_eq!(textos(&ring), ["fija vieja"]);
+    }
+
+    #[test]
+    fn drop_expired_con_cero_dias_no_poda_nada() {
+        let now = 100 * DIA;
+        let mut ring: VecDeque<Entry> = vec![e(1, "milenaria", 1, false)].into();
+        assert!(!drop_expired(&mut ring, 0, now));
+        assert_eq!(ring.len(), 1);
+    }
+
+    #[test]
+    fn drop_expired_sin_fecha_fiable_cae_bajo_cualquier_limite() {
+        let now = 100 * DIA;
+        let mut ring: VecDeque<Entry> = vec![e(1, "sin fecha", 0, false)].into();
+        assert!(drop_expired(&mut ring, 1, now));
+        assert!(ring.is_empty());
+    }
+
+    #[test]
+    fn drop_expired_devuelve_falso_si_nada_vencio() {
+        let now = 100 * DIA;
+        let mut ring: VecDeque<Entry> = vec![e(1, "fresca", now, false)].into();
+        assert!(!drop_expired(&mut ring, 30, now));
+        assert_eq!(ring.len(), 1);
+    }
+
+    #[test]
+    fn drop_expired_conserva_lo_justo_en_el_limite() {
+        let now = 100 * DIA;
+        let mut ring: VecDeque<Entry> = vec![e(1, "justa", now - 30 * DIA, false)].into();
+        assert!(!drop_expired(&mut ring, 30, now));
+        assert_eq!(ring.len(), 1);
+    }
+
+    #[test]
+    fn apply_retention_combina_edad_y_cantidad() {
+        let now = 100 * DIA;
+        let policy = RetentionPolicy {
+            cap: 2,
+            max_age_days: 30,
+        };
+        let mut ring: VecDeque<Entry> = vec![
+            e(5, "a", now - DIA, false),
+            e(4, "vencida", now - 60 * DIA, false),
+            e(3, "b", now - 2 * DIA, false),
+            e(2, "c", now - 3 * DIA, false),
+        ]
+        .into();
+        assert!(apply_retention(&mut ring, &policy, now));
+        // «vencida» se va por tiempo; «c» por el tope de 2.
+        assert_eq!(textos(&ring), ["a", "b"]);
+    }
+
+    #[test]
+    fn apply_retention_exime_lo_fijado_de_edad_y_de_cantidad() {
+        let now = 100 * DIA;
+        let policy = RetentionPolicy {
+            cap: 1,
+            max_age_days: 30,
+        };
+        let mut ring: VecDeque<Entry> = vec![
+            e(4, "a", now - DIA, false),
+            e(3, "b", now - 2 * DIA, false),
+            e(2, "fija vieja", now - 90 * DIA, true),
+        ]
+        .into();
+        assert!(apply_retention(&mut ring, &policy, now));
+        assert_eq!(textos(&ring), ["a", "fija vieja"]);
+    }
+
+    #[test]
+    fn apply_retention_sin_cambios_devuelve_falso() {
+        let now = 100 * DIA;
+        let policy = RetentionPolicy {
+            cap: 5,
+            max_age_days: 30,
+        };
+        let mut ring: VecDeque<Entry> = vec![e(1, "a", now, false)].into();
+        assert!(!apply_retention(&mut ring, &policy, now));
+    }
+
+    #[test]
+    fn apply_retention_solo_por_cantidad_cuando_no_hay_limite_de_tiempo() {
+        let policy = RetentionPolicy {
+            cap: 1,
+            max_age_days: 0,
+        };
+        let mut ring: VecDeque<Entry> = vec![e(2, "a", 5, false), e(1, "b", 1, false)].into();
+        assert!(apply_retention(&mut ring, &policy, 100 * DIA));
+        assert_eq!(textos(&ring), ["a"]);
+    }
 }

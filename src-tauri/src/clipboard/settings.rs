@@ -105,3 +105,77 @@ pub fn read_settings() -> Settings {
         .unwrap_or_default();
     settings_from_config(&content)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn policy(cap: usize, max_age_days: u64) -> RetentionPolicy {
+        RetentionPolicy { cap, max_age_days }
+    }
+
+    #[test]
+    fn sin_configurar_nada_el_historial_es_efimero() {
+        for contenido in ["", "{}", "{\"otra\": 1}", "no es json", "[]"] {
+            let ajustes = settings_from_config(contenido);
+            assert!(!ajustes.persist, "{contenido:?} prendió la persistencia");
+            assert_eq!(ajustes, Settings::default());
+        }
+        assert_eq!(Settings::default().retention, policy(25, 30));
+    }
+
+    #[test]
+    fn persist_true_enciende_la_persistencia() {
+        let ajustes = settings_from_config(r#"{"clipboard": {"persist": true}}"#);
+        assert!(ajustes.persist);
+        // Lo no dicho conserva el default.
+        assert_eq!(ajustes.retention, policy(25, 30));
+    }
+
+    #[test]
+    fn un_persist_que_no_es_booleano_no_enciende_nada() {
+        for contenido in [
+            r#"{"clipboard": {"persist": "true"}}"#,
+            r#"{"clipboard": {"persist": 1}}"#,
+            r#"{"clipboard": {"persist": null}}"#,
+        ] {
+            assert!(!settings_from_config(contenido).persist, "{contenido}");
+        }
+    }
+
+    #[test]
+    fn lee_la_retencion_por_cantidad_y_por_dias() {
+        let ajustes = settings_from_config(
+            r#"{"clipboard": {"persist": true, "retentionCount": 100, "retentionDays": 7}}"#,
+        );
+        assert_eq!(ajustes.retention, policy(100, 7));
+    }
+
+    #[test]
+    fn la_cantidad_se_acota_a_uno_como_minimo() {
+        let ajustes = settings_from_config(r#"{"clipboard": {"retentionCount": 0}}"#);
+        assert_eq!(ajustes.retention.cap, 1);
+    }
+
+    #[test]
+    fn cero_dias_significa_sin_limite_de_tiempo() {
+        let ajustes = settings_from_config(r#"{"clipboard": {"retentionDays": 0}}"#);
+        assert_eq!(ajustes.retention.max_age_days, 0);
+    }
+
+    #[test]
+    fn valores_de_retencion_invalidos_caen_al_default() {
+        let ajustes = settings_from_config(
+            r#"{"clipboard": {"retentionCount": -3, "retentionDays": "mucho"}}"#,
+        );
+        assert_eq!(ajustes.retention, policy(25, 30));
+    }
+
+    #[test]
+    fn el_json_roto_no_prende_la_persistencia() {
+        assert_eq!(
+            settings_from_config(r#"{"clipboard": {"persist": true"#),
+            Settings::default()
+        );
+    }
+}

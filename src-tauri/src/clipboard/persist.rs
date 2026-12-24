@@ -177,3 +177,194 @@ fn restrict_permissions(path: &Path) {
 
 #[cfg(not(unix))]
 fn restrict_permissions(_path: &Path) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entrada(id: u64, text: &str, created: u64, pinned: bool) -> Entry {
+        Entry {
+            id,
+            text: text.into(),
+            created,
+            pinned,
+        }
+    }
+
+    fn anillo(entries: Vec<Entry>) -> VecDeque<Entry> {
+        entries.into_iter().collect()
+    }
+
+    /// Un directorio temporal único que se borra al salir de la prueba.
+    struct DirTemporal(std::path::PathBuf);
+
+    impl DirTemporal {
+        fn nuevo() -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("vasak-clip-persist-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).expect("se crea el dir temporal");
+            Self(dir)
+        }
+
+        fn base(&self) -> std::path::PathBuf {
+            self.0.join("clipboard.db")
+        }
+    }
+
+    impl Drop for DirTemporal {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn una_base_vacia_carga_vacia_con_next_id_cero() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(db.load().unwrap(), Loaded::default());
+    }
+
+    #[test]
+    fn guardar_y_cargar_devuelve_el_mismo_historial() {
+        let mut db = Db::open_in_memory().unwrap();
+        let ring = anillo(vec![
+            entrada(3, "tres", 300, false),
+            entrada(2, "dos", 200, false),
+            entrada(1, "uno", 100, false),
+        ]);
+        db.save(&ring, &HashSet::new()).unwrap();
+        assert_eq!(db.load().unwrap().ring, ring);
+    }
+
+    #[test]
+    fn la_carga_ordena_de_mas_reciente_a_mas_viejo_aunque_se_guarde_desordenado() {
+        let mut db = Db::open_in_memory().unwrap();
+        let ring = anillo(vec![
+            entrada(1, "vieja", 100, false),
+            entrada(2, "nueva", 300, false),
+            entrada(3, "media", 200, false),
+        ]);
+        db.save(&ring, &HashSet::new()).unwrap();
+        let textos: Vec<String> = db
+            .load()
+            .unwrap()
+            .ring
+            .into_iter()
+            .map(|entry| entry.text)
+            .collect();
+        assert_eq!(textos, ["nueva", "media", "vieja"]);
+    }
+
+    #[test]
+    fn a_igual_fecha_la_carga_desempata_por_id_descendente() {
+        let mut db = Db::open_in_memory().unwrap();
+        let ring = anillo(vec![
+            entrada(1, "a", 500, false),
+            entrada(7, "b", 500, false),
+            entrada(4, "c", 500, false),
+        ]);
+        db.save(&ring, &HashSet::new()).unwrap();
+        let ids: Vec<u64> = db.load().unwrap().ring.iter().map(|e| e.id).collect();
+        assert_eq!(ids, [7, 4, 1]);
+    }
+
+    #[test]
+    fn next_id_es_el_id_mas_alto_guardado() {
+        let mut db = Db::open_in_memory().unwrap();
+        let ring = anillo(vec![
+            entrada(9, "z", 100, false),
+            entrada(2, "y", 900, false),
+        ]);
+        db.save(&ring, &HashSet::new()).unwrap();
+        assert_eq!(db.load().unwrap().next_id, 9);
+    }
+
+    #[test]
+    fn lo_fijado_sigue_fijado_tras_recargar() {
+        let mut db = Db::open_in_memory().unwrap();
+        let ring = anillo(vec![
+            entrada(2, "suelta", 200, false),
+            entrada(1, "fija", 100, true),
+        ]);
+        db.save(&ring, &HashSet::new()).unwrap();
+        let cargado = db.load().unwrap().ring;
+        assert!(cargado.iter().find(|e| e.text == "fija").unwrap().pinned);
+        assert!(!cargado.iter().find(|e| e.text == "suelta").unwrap().pinned);
+    }
+
+    #[test]
+    fn la_tumba_de_borrados_sobrevive_a_la_recarga() {
+        let mut db = Db::open_in_memory().unwrap();
+        let hidden: HashSet<String> = ["borrado".to_string(), "otro".to_string()].into();
+        db.save(&VecDeque::new(), &hidden).unwrap();
+        assert_eq!(db.load().unwrap().hidden, hidden);
+    }
+
+    #[test]
+    fn guardar_vacio_limpia_historial_y_tumba() {
+        let mut db = Db::open_in_memory().unwrap();
+        let hidden: HashSet<String> = ["x".to_string()].into();
+        db.save(&anillo(vec![entrada(1, "a", 1, false)]), &hidden)
+            .unwrap();
+        db.save(&VecDeque::new(), &HashSet::new()).unwrap();
+        assert_eq!(db.load().unwrap(), Loaded::default());
+    }
+
+    #[test]
+    fn un_segundo_guardado_reemplaza_entero_y_no_acumula() {
+        let mut db = Db::open_in_memory().unwrap();
+        let hidden_viejo: HashSet<String> = ["viejo".to_string()].into();
+        db.save(
+            &anillo(vec![entrada(1, "primero", 100, false)]),
+            &hidden_viejo,
+        )
+        .unwrap();
+        let ring = anillo(vec![entrada(2, "segundo", 200, false)]);
+        db.save(&ring, &HashSet::new()).unwrap();
+        let cargado = db.load().unwrap();
+        assert_eq!(cargado.ring, ring);
+        assert!(cargado.hidden.is_empty());
+    }
+
+    #[test]
+    fn reabrir_el_archivo_conserva_el_contenido() {
+        let dir = DirTemporal::nuevo();
+        let ring = anillo(vec![
+            entrada(2, "dos", 200, true),
+            entrada(1, "uno", 100, false),
+        ]);
+        let hidden: HashSet<String> = ["tumba".to_string()].into();
+        {
+            let mut db = Db::open(&dir.base()).unwrap();
+            db.save(&ring, &hidden).unwrap();
+        }
+        let db = Db::open(&dir.base()).unwrap();
+        let cargado = db.load().unwrap();
+        assert_eq!(cargado.ring, ring);
+        assert_eq!(cargado.hidden, hidden);
+        assert_eq!(cargado.next_id, 2);
+    }
+
+    #[test]
+    fn el_esquema_registra_su_version() {
+        let db = Db::open_in_memory().unwrap();
+        let version: String = db
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION.to_string());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn el_archivo_queda_solo_para_su_dueno() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = DirTemporal::nuevo();
+        let _db = Db::open(&dir.base()).unwrap();
+        let modo = std::fs::metadata(dir.base()).unwrap().permissions().mode();
+        assert_eq!(modo & 0o777, 0o600);
+    }
+}

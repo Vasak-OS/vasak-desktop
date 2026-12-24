@@ -208,7 +208,7 @@ mod command_tests {
     /// correr en serie en vez de pisarse en paralelo.
     static SERIE: Mutex<()> = Mutex::new(());
 
-    fn en_serie() -> std::sync::MutexGuard<'static, ()> {
+    pub(super) fn en_serie() -> std::sync::MutexGuard<'static, ()> {
         SERIE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -311,6 +311,263 @@ mod command_tests {
         store::remember("alfa".into());
         assert!(clipboard_history().iter().any(|e| e.text == "alfa"));
         store::clear();
+    }
+}
+
+/// La persistencia contra el almacén global y un archivo real (vasak-desktop#344).
+/// Comparte el candado de `command_tests` porque el `STORE` es de todo el proceso.
+#[cfg(test)]
+mod persistence_tests {
+    use super::command_tests::en_serie;
+    use super::*;
+    use std::collections::HashSet;
+
+    /// Prepara el almacén global y, al salir —también si la prueba falla—, apaga
+    /// la persistencia y lo vacía, para no envenenar a las vecinas.
+    struct Escenario(std::path::PathBuf);
+
+    impl Escenario {
+        fn nuevo() -> Self {
+            store::disable_persistence();
+            store::clear();
+            let dir =
+                std::env::temp_dir().join(format!("vasak-clip-global-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn archivo(&self) -> std::path::PathBuf {
+            self.0.join("clipboard.db")
+        }
+
+        /// Lo que hay en el disco ahora mismo, leído con una conexión aparte.
+        fn disco(&self) -> persist::Loaded {
+            persist::Db::open(&self.archivo()).unwrap().load().unwrap()
+        }
+
+        fn textos_en_disco(&self) -> Vec<String> {
+            self.disco().ring.into_iter().map(|e| e.text).collect()
+        }
+    }
+
+    impl Drop for Escenario {
+        fn drop(&mut self) {
+            store::disable_persistence();
+            store::clear();
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn encender(escenario: &Escenario, policy: store::RetentionPolicy) {
+        let db = persist::Db::open(&escenario.archivo()).unwrap();
+        store::adopt_persistence(db, policy);
+    }
+
+    fn mimes(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| v.to_string()).collect()
+    }
+
+    /// El gate real del vigía: lo que un centinela marca no llega a `remember`.
+    fn ofrecer(mimes: &[String], texto: &str) {
+        if !store::should_skip(mimes, &[]) {
+            if store::pick_text_mime(mimes).is_some() {
+                store::remember(texto.to_string());
+            }
+        }
+    }
+
+    #[test]
+    fn sin_persistencia_no_se_escribe_nada_a_disco() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        assert!(!store::is_persisting());
+        store::remember("efimero".into());
+        assert!(!esc.archivo().exists());
+        assert_eq!(std::fs::read_dir(&esc.0).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn apagar_la_persistencia_corta_el_espejo() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        store::remember("antes".into());
+        store::disable_persistence();
+        assert!(!store::is_persisting());
+        store::remember("despues".into());
+        assert_eq!(esc.textos_en_disco(), ["antes"]);
+    }
+
+    #[test]
+    fn encender_en_caliente_vuelca_lo_que_ya_habia_en_memoria() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        store::remember("de la sesion".into());
+        encender(&esc, store::RetentionPolicy::default());
+        assert!(store::is_persisting());
+        assert_eq!(esc.textos_en_disco(), ["de la sesion"]);
+    }
+
+    #[test]
+    fn cada_copia_nueva_se_escribe_al_instante() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        store::remember("uno".into());
+        store::remember("dos".into());
+        assert_eq!(esc.textos_en_disco(), ["dos", "uno"]);
+    }
+
+    #[test]
+    fn fijar_se_escribe_a_disco() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        store::remember("importante".into());
+        let id = store::snapshot()[0].id;
+        assert!(store::set_pin(id, true));
+        assert!(esc.disco().ring[0].pinned);
+    }
+
+    #[test]
+    fn un_borrado_no_reaparece_al_recargar_del_disco() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        store::remember("conservar".into());
+        store::remember("borrar".into());
+        let id = store::snapshot()
+            .iter()
+            .find(|e| e.text == "borrar")
+            .unwrap()
+            .id;
+        assert!(store::forget(id));
+
+        let cargado = esc.disco();
+        assert!(!cargado.ring.iter().any(|e| e.text == "borrar"));
+        assert!(cargado.hidden.contains("borrar"));
+
+        // Un arranque nuevo: se siembra del disco y la fuente reofrece el texto.
+        store::disable_persistence();
+        store::clear();
+        let db = persist::Db::open(&esc.archivo()).unwrap();
+        let loaded = db.load().unwrap();
+        store::enable_persistence(db, store::RetentionPolicy::default(), loaded);
+        store::remember("borrar".into());
+        assert_eq!(
+            store::snapshot()
+                .into_iter()
+                .map(|e| e.text)
+                .collect::<Vec<_>>(),
+            ["conservar"]
+        );
+    }
+
+    #[test]
+    fn el_arranque_recupera_el_historial_y_no_repite_ids() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        store::remember("uno".into());
+        store::remember("dos".into());
+        let ids: HashSet<u64> = store::snapshot().iter().map(|e| e.id).collect();
+
+        store::disable_persistence();
+        store::clear();
+        let db = persist::Db::open(&esc.archivo()).unwrap();
+        // `clear` con la persistencia apagada no tocó el disco.
+        let loaded = db.load().unwrap();
+        assert_eq!(loaded.ring.len(), 2);
+        store::enable_persistence(db, store::RetentionPolicy::default(), loaded);
+        assert_eq!(store::snapshot().len(), 2);
+
+        store::remember("tres".into());
+        let nuevo = store::snapshot()[0].id;
+        assert!(
+            !ids.contains(&nuevo),
+            "el id nuevo colisiona con uno cargado"
+        );
+    }
+
+    #[test]
+    fn el_arranque_aplica_la_retencion_a_lo_cargado() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        for texto in ["a", "b", "c", "d"] {
+            store::remember(texto.into());
+        }
+        store::disable_persistence();
+        store::clear();
+        let db = persist::Db::open(&esc.archivo()).unwrap();
+        let loaded = db.load().unwrap();
+        let policy = store::RetentionPolicy {
+            cap: 2,
+            max_age_days: 0,
+        };
+        store::enable_persistence(db, policy, loaded);
+        assert_eq!(store::snapshot().len(), 2);
+        // Y el disco quedó igual que la memoria.
+        assert_eq!(esc.textos_en_disco(), ["d", "c"]);
+    }
+
+    #[test]
+    fn bajar_la_retencion_poda_y_vuelca() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        for texto in ["a", "b", "c"] {
+            store::remember(texto.into());
+        }
+        store::set_policy(store::RetentionPolicy {
+            cap: 1,
+            max_age_days: 0,
+        });
+        assert_eq!(esc.textos_en_disco(), ["c"]);
+    }
+
+    #[test]
+    fn cambiar_la_retencion_sin_persistencia_no_hace_nada() {
+        let _serie = en_serie();
+        let _esc = Escenario::nuevo();
+        store::remember("a".into());
+        store::remember("b".into());
+        store::set_policy(store::RetentionPolicy {
+            cap: 1,
+            max_age_days: 0,
+        });
+        assert_eq!(store::snapshot().len(), 2);
+    }
+
+    #[test]
+    fn limpiar_el_historial_vacia_tambien_el_disco() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        store::remember("a".into());
+        store::clear();
+        assert_eq!(esc.disco(), persist::Loaded::default());
+    }
+
+    #[test]
+    fn lo_que_marca_un_centinela_de_secreto_no_llega_al_disco() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+
+        ofrecer(
+            &mimes(&["text/plain;charset=utf-8", store::SECRET_HINT]),
+            "hunter2-contrasena",
+        );
+        ofrecer(&mimes(&["text/plain;charset=utf-8"]), "texto comun");
+
+        assert_eq!(esc.textos_en_disco(), ["texto comun"]);
+        assert!(!store::snapshot().iter().any(|e| e.text.contains("hunter2")));
+        // Ni el archivo crudo contiene la contraseña.
+        let crudo = std::fs::read(esc.archivo()).unwrap();
+        assert!(!crudo
+            .windows(b"hunter2".len())
+            .any(|ventana| ventana == b"hunter2"));
     }
 }
 
