@@ -498,6 +498,67 @@ pub fn enable_persistence(db: persist::Db, policy: RetentionPolicy, loaded: pers
     store.save();
 }
 
+/// Reconcilia el historial de la sesión con lo cargado del disco. Función pura: no
+/// toca el store global ni el reloj ni poda (la retención se aplica aparte, una
+/// sola vez, después). Devuelve el anillo, la tumba y el `next_id` fusionados.
+///
+/// La sesión es lo más reciente y **manda su identidad**: sus entradas van al
+/// frente conservando su id, su fecha y su fijado, porque su fila ya puede estar a
+/// la vista en el selector y una referencia ya entregada no debe pasar a apuntar a
+/// otra cosa. El disco es el historial previo y va detrás. Reglas:
+///
+/// - **Tumbas**: unión. Un borrado de la sesión no se deshace al adoptar el disco,
+///   y uno del disco tampoco revive.
+/// - **Dedup por texto**: la copia de la sesión, más fresca, gana; su gemela de
+///   disco se descarta (así una copia reciente de algo vencido en disco no se pierde
+///   en la poda final).
+/// - **Choque de ids**: un id de disco que coincide con uno de la sesión se re-mapea
+///   a uno nuevo, nunca al revés; así no quedan dos filas con el mismo id.
+/// - **Sin podar acá**: no se poda por inserción (podaría fijados de sesión o
+///   echaría frescas por culpa de vencidas); la retención corre una vez al final.
+pub fn reconcile(
+    session_ring: VecDeque<Entry>,
+    session_hidden: HashSet<String>,
+    session_next_id: u64,
+    loaded: persist::Loaded,
+) -> (VecDeque<Entry>, HashSet<String>, u64) {
+    let mut hidden = loaded.hidden;
+    hidden.extend(session_hidden);
+
+    let session_ids: HashSet<u64> = session_ring.iter().map(|entry| entry.id).collect();
+    let session_texts: HashSet<String> = session_ring
+        .iter()
+        .map(|entry| entry.text.clone())
+        .collect();
+
+    // `next_id` por encima de todo id vivo, para no reciclar uno ya entregado.
+    let mut next_id = loaded
+        .next_id
+        .max(session_next_id)
+        .max(session_ids.iter().copied().max().unwrap_or(0));
+
+    let mut ring = session_ring;
+    for mut disk in loaded.ring {
+        if session_texts.contains(&disk.text) {
+            continue;
+        }
+        if hidden.contains(&digest(&disk.text)) {
+            continue;
+        }
+        if session_ids.contains(&disk.id) {
+            next_id += 1;
+            disk.id = next_id;
+        }
+        ring.push_back(disk);
+    }
+
+    // `next_id` queda en el id más alto vivo. Es la convención del módulo: `next_id`
+    // es el **último id usado**, e `insert` pre-incrementa, así que el próximo id
+    // nace libre. El bucle de re-mapeo ya subió `next_id` por cada choque.
+    let max_id = ring.iter().map(|entry| entry.id).max().unwrap_or(0);
+    (ring, hidden, next_id.max(max_id))
+}
+
 /// Enciende la persistencia **adoptando lo que ya está en memoria**, reconciliado
 /// con lo que haya en disco.
 ///
@@ -508,32 +569,23 @@ pub fn enable_persistence(db: persist::Db, policy: RetentionPolicy, loaded: pers
 ///   la sesión tal cual y se vuelca.
 /// - **Restauración** (disco con datos): el arranque no pudo enganchar una base que
 ///   sí tenía historial (config ilegible o base inaccesible entonces) y un cambio
-///   de configuración posterior la encuentra accesible. Pisar el disco con la
-///   sesión perdería ese historial, sus fijados y su tumba. En cambio, el disco es
-///   la autoridad del historial previo y encima se re-admiten, de más vieja a más
-///   nueva, las entradas copiadas en el hueco: no se pierde ninguna ni resucita lo
-///   que la tumba del disco enterró, y los ids no colisionan (`next_id` toma el
-///   mayor de los dos).
+///   de configuración posterior la encuentra accesible. Pisar el disco con la sesión
+///   perdería ese historial; pisar la sesión con el disco perdería lo copiado en el
+///   hueco y confundiría las filas ya a la vista. Se fusionan con [`reconcile`] y
+///   recién entonces se aplica la retención una sola vez.
 pub fn adopt_persistence(db: persist::Db, policy: RetentionPolicy, loaded: persist::Loaded) {
     let mut guard = lock();
     let store = &mut *guard;
     store.policy = policy;
     store.db = Some(db);
     if loaded != persist::Loaded::default() {
-        let session: Vec<Entry> = store.ring.iter().cloned().collect();
-        store.ring = loaded.ring;
-        store.hidden = loaded.hidden;
-        store.next_id = loaded.next_id.max(store.next_id);
-        for entry in session.iter().rev() {
-            admit(
-                &mut store.ring,
-                &store.hidden,
-                entry.text.clone(),
-                store.policy.cap,
-                &mut store.next_id,
-                entry.created,
-            );
-        }
+        let session_ring = std::mem::take(&mut store.ring);
+        let session_hidden = std::mem::take(&mut store.hidden);
+        let (ring, hidden, next_id) =
+            reconcile(session_ring, session_hidden, store.next_id, loaded);
+        store.ring = ring;
+        store.hidden = hidden;
+        store.next_id = next_id;
     }
     apply_retention(&mut store.ring, &store.policy, now_ms());
     store.save();
@@ -1131,5 +1183,98 @@ mod tests {
         receive(&mut ring, &hidden, "A".into(), &policy, &mut next_id, now);
         assert_eq!(textos(&ring), ["A"]);
         assert_eq!(ring[0].created, now);
+    }
+
+    // ── Reconciliación al encender en caliente ───────────────────────────────
+
+    fn disco(ring: Vec<Entry>, hidden: &[&str], next_id: u64) -> persist::Loaded {
+        persist::Loaded {
+            ring: ring.into(),
+            hidden: hidden.iter().map(|texto| digest(texto)).collect(),
+            next_id,
+        }
+    }
+
+    #[test]
+    fn reconciliar_conserva_el_id_de_la_sesion_y_remapea_el_choque_del_disco() {
+        let sesion: VecDeque<Entry> = vec![e(1, "de sesion", 50, false)].into();
+        let loaded = disco(vec![e(1, "de disco", 10, false)], &[], 2);
+        let (ring, _, next_id) = reconcile(sesion, HashSet::new(), 2, loaded);
+        assert_eq!(textos(&ring), ["de sesion", "de disco"]);
+        assert_eq!(ring[0].id, 1);
+        assert_ne!(ring[1].id, 1);
+        assert_ne!(ring[0].id, ring[1].id);
+        let ids: Vec<u64> = ring.iter().map(|entry| entry.id).collect();
+        let unicos: HashSet<&u64> = ids.iter().collect();
+        assert_eq!(ids.len(), unicos.len());
+        // `next_id` es el último id usado: no queda por debajo de ninguno vivo.
+        assert!(next_id >= ids.iter().copied().max().unwrap());
+    }
+
+    #[test]
+    fn reconciliar_une_las_tumbas_y_no_revive_lo_enterrado() {
+        let sesion_hidden: HashSet<String> = [digest("s")].into();
+        let loaded = disco(
+            vec![e(5, "s", 10, false), e(6, "otro", 10, false)],
+            &["d"],
+            7,
+        );
+        let (ring, hidden, _) = reconcile(VecDeque::new(), sesion_hidden, 1, loaded);
+        assert!(hidden.contains(&digest("s")));
+        assert!(hidden.contains(&digest("d")));
+        assert_eq!(textos(&ring), ["otro"]);
+    }
+
+    #[test]
+    fn reconciliar_deja_ganar_la_fecha_de_la_sesion_en_un_duplicado() {
+        let ahora = 100 * DIA;
+        let sesion: VecDeque<Entry> = vec![e(3, "A", ahora, false)].into();
+        let loaded = disco(vec![e(1, "A", 1, false)], &[], 2);
+        let (ring, _, _) = reconcile(sesion, HashSet::new(), 4, loaded);
+        assert_eq!(ring.len(), 1);
+        assert_eq!(ring[0].created, ahora);
+        assert_eq!(ring[0].id, 3);
+    }
+
+    #[test]
+    fn un_fijado_de_la_sesion_sobrevive_a_la_poda_por_cantidad() {
+        let ahora = 100 * DIA;
+        let policy = RetentionPolicy {
+            cap: 2,
+            max_age_days: 0,
+        };
+        let sesion: VecDeque<Entry> = vec![
+            e(3, "R", ahora, false),
+            e(2, "Q", ahora - 1, false),
+            e(1, "P", ahora - 2, true),
+        ]
+        .into();
+        let loaded = disco(
+            vec![e(10, "X", ahora - 10, false), e(11, "Y", ahora - 11, false)],
+            &[],
+            12,
+        );
+        let (mut ring, _, _) = reconcile(sesion, HashSet::new(), 4, loaded);
+        apply_retention(&mut ring, &policy, ahora);
+        assert!(ring.iter().any(|entry| entry.text == "P" && entry.pinned));
+    }
+
+    #[test]
+    fn lo_vencido_se_echa_por_edad_antes_de_podar_por_cantidad() {
+        let ahora = 100 * DIA;
+        let policy = RetentionPolicy {
+            cap: 2,
+            max_age_days: 1,
+        };
+        let sesion: VecDeque<Entry> =
+            vec![e(2, "A", ahora, false), e(1, "B", ahora - 50 * DIA, false)].into();
+        let loaded = disco(
+            vec![e(10, "C", ahora - 1, false), e(11, "D", ahora - 2, false)],
+            &[],
+            12,
+        );
+        let (mut ring, _, _) = reconcile(sesion, HashSet::new(), 3, loaded);
+        apply_retention(&mut ring, &policy, ahora);
+        assert_eq!(textos(&ring), ["A", "C"]);
     }
 }

@@ -81,6 +81,21 @@ fn is_corruption(error: &rusqlite::Error) -> bool {
     )
 }
 
+/// Si el error de SQLite es transitorio: la base está sana pero momentáneamente
+/// ocupada o bloqueada por otro escritor (un lock retenido más allá del busy
+/// timeout). Por oposición a una base ilegible: una base buena así **no** se
+/// aparta, sólo se reintenta más tarde.
+fn is_transient(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(e, _)
+            if matches!(
+                e.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            )
+    )
+}
+
 /// Abre la base del historial sobre una ruta concreta, creando su carpeta. En
 /// error distingue una base corrupta (que hay que apartar y recrear) de una
 /// indisponible (que se deja como está, para no renombrar una base sana pero
@@ -205,6 +220,17 @@ fn open_and_load_at(path: &std::path::Path) -> Option<(persist::Db, persist::Loa
     };
     match db.load() {
         Ok(loaded) => Some((db, loaded)),
+        Err(error) if is_transient(&error) => {
+            // La base está sana pero momentáneamente ocupada o bloqueada por otro
+            // escritor (un lock más largo que el busy timeout). Apartarla aquí
+            // perdería una base buena y podría llevarse el `-wal`/`-journal` del otro
+            // escritor: se deja intacta, se sigue en memoria y un evento posterior
+            // reintenta.
+            crate::logger::log_warning(&format!(
+                "[portapapeles] base del historial ocupada o bloqueada al cargar; se deja y se sigue en memoria: {error}"
+            ));
+            None
+        }
         Err(error) => {
             // Abre pero no se puede leer (p. ej. una base vieja sin la columna
             // `position`): se aparta —para poder recuperarla— y se recrea, en vez
@@ -869,6 +895,22 @@ mod persistence_tests {
 
         let textos: Vec<String> = store::snapshot().into_iter().map(|e| e.text).collect();
         assert_eq!(textos, ["fresca"]);
+    }
+
+    #[test]
+    fn un_lock_transitorio_no_es_corrupcion_y_una_base_ilegible_si() {
+        let error = |code| rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+        let busy = error(rusqlite::ffi::SQLITE_BUSY);
+        let locked = error(rusqlite::ffi::SQLITE_LOCKED);
+        let corrupt = error(rusqlite::ffi::SQLITE_CORRUPT);
+        let notadb = error(rusqlite::ffi::SQLITE_NOTADB);
+
+        assert!(is_transient(&busy));
+        assert!(is_transient(&locked));
+        assert!(!is_corruption(&busy));
+        assert!(!is_transient(&corrupt));
+        assert!(!is_transient(&notadb));
+        assert!(is_corruption(&corrupt));
     }
 
     // ── Archivos de la base: borrado, cuarentena y recuperación ──────────────
