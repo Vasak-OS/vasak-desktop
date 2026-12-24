@@ -614,6 +614,16 @@ components:
     humidity: Humidity
     rain: Rain
     feelsLike: Feels like
+    uv: UV
+    aqi: Air quality
+    pm25: PM2.5
+    precipitation: Precipitation
+    gusts: Gusts
+    pressure: Pressure
+    visibility: Visibility
+    sunrise: Sunrise
+    sunset: Sunset
+    km: km
     previousDay: Previous day
     nextDay: Next day
     choosePlace: Choose city

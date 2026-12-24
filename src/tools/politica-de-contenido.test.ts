@@ -222,10 +222,12 @@ describe('política de contenido', () => {
 	test('los servidores que el código sí consulta se encuentran', () => {
 		// El guardia del arreglo: quitar comentarios de más dejaría este test sin
 		// nada que comparar, y sin nada que comparar nunca falta nada. Los dos
-		// del clima están en plantillas de `useWeather`, o sea en código.
+		// del clima, más el de la calidad del aire (vasak-desktop#339), están en
+		// plantillas de `forecast-url`, o sea en código.
 		const lista = usados();
 
 		expect([...lista.keys()].sort()).toEqual([
+			'air-quality-api.open-meteo.com',
 			'api.open-meteo.com',
 			'geocoding-api.open-meteo.com',
 		]);

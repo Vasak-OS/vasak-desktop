@@ -7,12 +7,15 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { IsoDate } from '@vasakgroup/vue-libvasak';
+import type { DayWeather } from '../src/tools/date-board';
 import {
 	canStep,
 	dayIndex,
 	dayOptions,
 	stepDate,
+	type WeatherTileLabels,
 	weatherLayout,
+	weatherTiles,
 } from '../src/tools/weather-widget';
 
 const DAYS = [
@@ -82,5 +85,174 @@ describe('qué entra según el tamaño de la celda', () => {
 		expect(weatherLayout(400, 420, true, 7).showStrip).toBe(false);
 		expect(weatherLayout(400, 420, false, 1).showStrip).toBe(false);
 		expect(weatherLayout(400, 380, false, 7).showStrip).toBe(false);
+	});
+});
+
+describe('cuándo entran los mosaicos de métricas extra (vasak-desktop#339)', () => {
+	test('entran con 320 de alto y 180 de ancho', () => {
+		expect(weatherLayout(180, 320, false, 7).showTiles).toBe(true);
+		expect(weatherLayout(400, 500, true, 1).showTiles).toBe(true);
+	});
+
+	test('con menos alto no entran', () => {
+		expect(weatherLayout(400, 319, false, 7).showTiles).toBe(false);
+		expect(weatherLayout(400, 150, false, 7).showTiles).toBe(false);
+	});
+
+	test('con menos ancho no entran', () => {
+		expect(weatherLayout(179, 400, false, 7).showTiles).toBe(false);
+	});
+});
+
+describe('los mosaicos de métricas extra', () => {
+	const labels: WeatherTileLabels = {
+		uv: 'UV',
+		aqi: 'Aire',
+		pm25: 'PM2.5',
+		precipitation: 'Lluvia',
+		gusts: 'Ráfagas',
+		pressure: 'Presión',
+		visibility: 'Visibilidad',
+		sunrise: 'Amanecer',
+		sunset: 'Atardecer',
+		km: 'km',
+	};
+	const hhmm = (iso: string) => iso.slice(11, 16);
+
+	const day = (extra: Partial<DayWeather> = {}): DayWeather => ({
+		date: '2026-03-22' as IsoDate,
+		temperature: 20,
+		max: 22,
+		min: 10,
+		code: 0,
+		isDay: true,
+		wind: 10,
+		humidity: 50,
+		rain: 10,
+		feelsLike: 19,
+		units: { temperature: '°C', wind: 'km/h', pressure: 'hPa', precipitation: 'mm' },
+		pressure: 1013.4,
+		gusts: 22.6,
+		uv: 5.6,
+		visibility: 12000,
+		precipitation: 1.54,
+		sunrise: '2026-03-22T06:48',
+		sunset: '2026-03-22T19:07',
+		aqi: 38.4,
+		pm25: 9.7,
+		...extra,
+	});
+
+	const byKey = (tiles: ReturnType<typeof weatherTiles>, key: string) =>
+		tiles.find((tile) => tile.key === key);
+
+	test('sin día no hay mosaicos', () => {
+		expect(weatherTiles(null, labels, hhmm)).toEqual([]);
+	});
+
+	test('van en orden: sol, UV, aire, PM2.5, lluvia, ráfagas, presión y visibilidad', () => {
+		expect(weatherTiles(day(), labels, hhmm).map((tile) => tile.key)).toEqual([
+			'sunrise',
+			'sunset',
+			'uv',
+			'aqi',
+			'pm25',
+			'precipitation',
+			'gusts',
+			'pressure',
+			'visibility',
+		]);
+	});
+
+	test('los números se redondean, sin separador de miles', () => {
+		const tiles = weatherTiles(day({ pressure: 1013.6, gusts: 22.6, uv: 5.6, aqi: 38.4 }), labels, hhmm);
+
+		expect(byKey(tiles, 'pressure')).toMatchObject({ display: '1014', unit: 'hPa' });
+		expect(byKey(tiles, 'gusts')).toMatchObject({ display: '23', unit: 'km/h' });
+		expect(byKey(tiles, 'uv')?.display).toBe('6');
+		expect(byKey(tiles, 'aqi')?.display).toBe('38');
+	});
+
+	test('la precipitación lleva un decimal y la unidad del pronóstico, o mm', () => {
+		expect(byKey(weatherTiles(day({ precipitation: 1.54 }), labels, hhmm), 'precipitation')).toMatchObject({
+			display: '1.5',
+			unit: 'mm',
+		});
+		const sinUnidad = day({ precipitation: 0, units: { temperature: '°C', wind: 'km/h' } });
+		expect(byKey(weatherTiles(sinUnidad, labels, hhmm), 'precipitation')).toMatchObject({
+			display: '0.0',
+			unit: 'mm',
+		});
+	});
+
+	test('el PM2.5 lleva la unidad µg/m³', () => {
+		expect(byKey(weatherTiles(day(), labels, hhmm), 'pm25')).toMatchObject({
+			display: '10',
+			unit: 'µg/m³',
+		});
+	});
+
+	test('la visibilidad pasa de metros a kilómetros: entera desde 10 km, con un decimal por debajo', () => {
+		const km = (meters: number) =>
+			byKey(weatherTiles(day({ visibility: meters }), labels, hhmm), 'visibility');
+
+		expect(km(12000)).toMatchObject({ display: '12', unit: 'km' });
+		expect(km(10000)?.display).toBe('10');
+		expect(km(8400)).toMatchObject({ display: '8.4', unit: 'km' });
+		expect(km(9960)?.display).toBe('10.0');
+		expect(km(500)?.display).toBe('0.5');
+	});
+
+	test('el amanecer y el atardecer los formatea quien llama', () => {
+		const seen: string[] = [];
+		const tiles = weatherTiles(day(), labels, (iso) => {
+			seen.push(iso);
+			return `<${iso.slice(11)}>`;
+		});
+
+		expect(seen).toEqual(['2026-03-22T06:48', '2026-03-22T19:07']);
+		expect(byKey(tiles, 'sunrise')).toEqual({
+			key: 'sunrise',
+			label: 'Amanecer',
+			display: '<06:48>',
+			unit: undefined,
+		});
+		expect(byKey(tiles, 'sunset')?.display).toBe('<19:07>');
+	});
+
+	test('si el formateo de la hora da vacío, ese mosaico se omite', () => {
+		const tiles = weatherTiles(day(), labels, () => '');
+
+		expect(byKey(tiles, 'sunrise')).toBeUndefined();
+		expect(byKey(tiles, 'sunset')).toBeUndefined();
+		expect(byKey(tiles, 'uv')).toBeDefined();
+	});
+
+	test('el mosaico que no tiene dato se omite: otro día no trae calidad del aire', () => {
+		const tiles = weatherTiles(day({ aqi: null, pm25: null }), labels, hhmm);
+
+		expect(byKey(tiles, 'aqi')).toBeUndefined();
+		expect(byKey(tiles, 'pm25')).toBeUndefined();
+		expect(tiles).toHaveLength(7);
+	});
+
+	test('un pronóstico viejo, sin ninguna métrica extra, no da mosaicos', () => {
+		const old = day({
+			pressure: undefined,
+			gusts: undefined,
+			uv: undefined,
+			visibility: undefined,
+			precipitation: undefined,
+			sunrise: undefined,
+			sunset: undefined,
+			aqi: undefined,
+			pm25: undefined,
+		});
+
+		expect(weatherTiles(old, labels, hhmm)).toEqual([]);
+	});
+
+	test('un cero es un dato: UV 0 de noche se muestra', () => {
+		expect(byKey(weatherTiles(day({ uv: 0 }), labels, hhmm), 'uv')?.display).toBe('0');
 	});
 });
