@@ -13,6 +13,7 @@ export {
 	dayWeather,
 	gridRange,
 	occurrenceKey,
+	placeNow,
 	relativeDayLabel,
 	toCalendarEntry,
 	upcomingHours,

@@ -12,7 +12,13 @@ import {
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import WeatherPlacePicker from '@/components/widgets/WeatherPlacePicker.vue';
 import { useWeather } from '@/tools/composables/useWeather';
-import { dayWeather, type ForecastData, weatherIcon, weatherRings } from '@/tools/date-board';
+import {
+	dayWeather,
+	type ForecastData,
+	placeNow,
+	weatherIcon,
+	weatherRings,
+} from '@/tools/date-board';
 import { canStep, dayOptions, stepDate, weatherLayout } from '@/tools/weather-widget';
 
 /**
@@ -62,11 +68,15 @@ onUnmounted(() => {
 	if (clock) clearInterval(clock);
 });
 
-const today = computed<IsoDate>(() => toIsoDate(now.value));
+// «Ahora» y «hoy» van en la zona horaria del lugar del pronóstico, no en la del
+// reloj de la máquina: con una ciudad lejana, el clima de «hoy» y su hora se
+// resaltan contra la hora del lugar elegido (vasak-desktop#357).
+const weatherNow = computed(() => placeNow(forecast.value, now.value));
+const today = computed<IsoDate>(() => toIsoDate(weatherNow.value));
 /** El día elegido; `null` es hoy. En la variante de hoy no se mueve. */
 const selected = ref<IsoDate | null>(null);
 const weatherDay = computed<IsoDate>(() => selected.value ?? today.value);
-const day = computed(() => dayWeather(forecast.value, weatherDay.value, now.value));
+const day = computed(() => dayWeather(forecast.value, weatherDay.value, weatherNow.value));
 
 /** Los días del pronóstico, para las flechas y las tarjetas pasantes. */
 const days = computed<IsoDate[]>(() => (forecast.value?.daily?.time ?? []) as IsoDate[]);

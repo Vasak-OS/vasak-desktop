@@ -109,6 +109,14 @@ export function weatherIcon(code: number | null | undefined, isDay: boolean): st
 
 /** Lo que el tablero lee de la respuesta de Open-Meteo. Todo puede faltar: lo guardado puede ser de una versión anterior del pedido. */
 export interface ForecastData {
+	/**
+	 * El desfase de la zona horaria del lugar respecto a UTC, en segundos, que
+	 * `timezone=auto` devuelve junto al pronóstico. Con él se resuelve «ahora» y
+	 * «hoy» en la zona del lugar elegido, no en la del reloj de la máquina (ver
+	 * `placeNow`): sin esto, una ciudad lejana resaltaba la hora y el día del
+	 * pronóstico contra la hora local, corridos.
+	 */
+	utc_offset_seconds?: number;
 	current?: {
 		time?: string;
 		temperature_2m?: number;
@@ -141,12 +149,43 @@ export interface ForecastData {
 }
 
 /**
- * Una hora de Open-Meteo como instante local.
+ * «Ahora» en la zona horaria del lugar del pronóstico, como fecha de pared.
+ *
+ * Con `timezone=auto` las horas del pronóstico llegan en la zona del lugar, y
+ * `localHour` las arma en la zona del reloj de la máquina para poder compararlas.
+ * Si el lugar elegido está en otra zona, el instante de la máquina —`now`— cae
+ * en otra hora de pared que esas horas, y el arco y el día de «hoy» se resaltaban
+ * corridos (vasak-desktop#357).
+ *
+ * Esto corre `now` por el desfase del lugar y rearma la fecha con esas cifras de
+ * pared, de la misma forma que `localHour` arma las del pronóstico: así las dos
+ * quedan en el mismo marco y la comparación por `getTime()` y por `toIsoDate`
+ * vuelve a ser correcta. Sin desfase —un pronóstico viejo, o la máquina sin red
+ * al arrancar— se devuelve `now` tal cual: es el comportamiento de antes, que
+ * para la ubicación automática ya era correcto.
+ */
+export function placeNow(weather: ForecastData | null | undefined, now: Date): Date {
+	const offset = weather?.utc_offset_seconds;
+	if (typeof offset !== 'number' || !Number.isFinite(offset)) return now;
+	const wall = new Date(now.getTime() + offset * 1000);
+	return new Date(
+		wall.getUTCFullYear(),
+		wall.getUTCMonth(),
+		wall.getUTCDate(),
+		wall.getUTCHours(),
+		wall.getUTCMinutes(),
+		wall.getUTCSeconds()
+	);
+}
+
+/**
+ * Una hora de Open-Meteo como fecha de pared.
  *
  * Con `timezone=auto` las horas llegan sin zona («2026-03-22T22:00»), en la del
- * lugar, que es la de la sesión: el lugar se deduce de esa misma zona. Se arma
- * por partes porque `new Date("…T22:00")` sin zona lo lee bien en local, pero
- * `"2026-03-22"` lo leería en UTC.
+ * lugar. Se arma por partes —en la zona de la máquina— porque `new Date("…T22:00")`
+ * sin zona lo lee bien en local, pero `"2026-03-22"` lo leería en UTC. Es el mismo
+ * marco en que `placeNow` deja «ahora», así que ambas horas se comparan sin
+ * importar en qué zona esté el lugar elegido.
  */
 function localHour(value: string): Date | null {
 	const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
