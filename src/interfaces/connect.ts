@@ -78,3 +78,27 @@ export interface ConnectWebcamState {
 	/** Empty unless `active`. */
 	size: string;
 }
+
+/** A channel peer the service can see: discovered by mDNS, connected, or paired. */
+export interface ConnectPeer {
+	device_id: string;
+	name: string;
+	/** `phone`, `desktop`, … — the peer's own category. */
+	kind: string;
+	fingerprint: string;
+	paired: boolean;
+	connected: boolean;
+}
+
+/**
+ * A pairing request waiting to be confirmed.
+ *
+ * `verification` is the short code both screens show; pair only when it matches
+ * the one on the phone. It arrives on the `connect-pairing-requested` event, and
+ * `pendingConnectPairing` returns it when the connect window opens.
+ */
+export interface ConnectPairingRequest {
+	device_id: string;
+	name: string;
+	verification: string;
+}

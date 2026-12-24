@@ -19,12 +19,20 @@ import {
 } from '@vasakgroup/vue-libvasak';
 import { computed, onBeforeUnmount, onMounted, type Ref, ref } from 'vue';
 import ConnectAppButton from '@/components/buttons/ConnectAppButton.vue';
-import type { ConnectApp, ConnectDevice, ConnectRunningApp } from '@/interfaces/connect';
+import ConnectPairingPrompt from '@/components/connect/ConnectPairingPrompt.vue';
+import type {
+	ConnectApp,
+	ConnectDevice,
+	ConnectPairingRequest,
+	ConnectRunningApp,
+} from '@/interfaces/connect';
 import {
+	confirmConnectPairing,
 	launchConnectApp,
 	listConnectApps,
 	listConnectDevices,
 	listConnectRunning,
+	pendingConnectPairing,
 	stopConnectApp,
 } from '@/services/connect.service';
 import { logError } from '@/utils/logger';
@@ -41,6 +49,7 @@ const showSystem = ref(false);
 const loading = ref(false);
 const errorMessage = ref('');
 const leaving = ref(false);
+const pairing: Ref<ConnectPairingRequest | null> = ref(null);
 
 const device = computed(() => devices.value.find((d) => d.serial === selected.value));
 
@@ -115,11 +124,30 @@ const close = async (app: ConnectApp) => {
 	running.value = await listConnectRunning();
 };
 
+/**
+ * Answers the pending pairing request and drops the prompt. Clearing `pairing`
+ * first stops the two buttons from firing twice on a quick double-click; the
+ * service clears its own copy when the call lands.
+ */
+const resolvePairing = async (accept: boolean) => {
+	const request = pairing.value;
+	if (!request) return;
+	pairing.value = null;
+	try {
+		await confirmConnectPairing(request.device_id, accept);
+	} catch (error) {
+		logError('No se pudo responder al pedido de vinculación:', error);
+	}
+};
+
 // Se guarda el timer del cierre para cancelarlo al desmontar: sin esto dispara
 // `menuWindow.hide()` después de que las pruebas quitaron el stub de Tauri.
 let closeTimeout: ReturnType<typeof setTimeout> | null = null;
 
 const closeAfterAnimation = () => {
+	// Nunca esconder la ventana con un pedido de vinculación a la vista: la
+	// persona puede estar mirando el teléfono para comparar el código.
+	if (pairing.value) return;
 	if (leaving.value) return;
 	leaving.value = true;
 	closeTimeout = setTimeout(() => {
@@ -138,6 +166,14 @@ const unlisteners: UnlistenFn[] = [];
 onMounted(async () => {
 	await loadDevices();
 	running.value = await listConnectRunning();
+
+	// El código de verificación llega sólo por señal, y esta ventana se crea
+	// después de que esa señal se emitió: al abrir se pregunta si quedó uno.
+	try {
+		pairing.value = await pendingConnectPairing();
+	} catch (error) {
+		logError('No se pudo leer el pedido de vinculación pendiente:', error);
+	}
 
 	// The daemon knows the instant udev does; polling here would be both slower
 	// and a permanent cost in the process that is always running.
@@ -160,6 +196,16 @@ onMounted(async () => {
 			listen(event, handler).then((un) => unlisteners.push(un))
 		)
 	);
+
+	// Un pedido de vinculación que entra con la ventana ya abierta: el buffer del
+	// backend cubre el caso de abrirla recién, este cubre el de tenerla abierta.
+	const pairingUnlisten = await listen<ConnectPairingRequest>(
+		'connect-pairing-requested',
+		(event) => {
+			pairing.value = event.payload;
+		}
+	);
+	unlisteners.push(pairingUnlisten);
 
 	document.addEventListener('keydown', onKeydown);
 	menuWindow
@@ -190,6 +236,14 @@ onBeforeUnmount(() => {
       v-show="!leaving"
       :class="['flex h-screen min-w-0 flex-col gap-3 rounded-corner-m window-border bg-ui-shell p-4 text-tx-main']"
     >
+      <ConnectPairingPrompt
+        v-if="pairing"
+        :name="pairing.name"
+        :verification="pairing.verification"
+        @confirm="resolvePairing(true)"
+        @reject="resolvePairing(false)"
+      />
+
       <header class="flex min-w-0 items-center gap-3">
         <ThemeIcon name="smartphone" :size="32" />
         <div class="min-w-0 flex-1">

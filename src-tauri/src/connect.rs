@@ -93,6 +93,41 @@ pub struct ConnectRunningApp {
     pub pid: u32,
 }
 
+/// A channel peer the service can see now: discovered by mDNS, connected, or
+/// paired. Mirrors one row of `ListPeers`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct ConnectPeer {
+    pub device_id: String,
+    pub name: String,
+    /// `phone`, `desktop`, … — the peer's own category.
+    pub kind: String,
+    pub fingerprint: String,
+    pub paired: bool,
+    pub connected: bool,
+}
+
+/// A pairing request waiting for the person to confirm.
+///
+/// `verification` is the short code both screens show; the person pairs only
+/// when it matches the one on the phone.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct ConnectPairingRequest {
+    pub device_id: String,
+    pub name: String,
+    pub verification: String,
+}
+
+/// The pairing request waiting to be confirmed, if any.
+///
+/// The verification code arrives **only** in the `PairingRequested` signal — the
+/// service has no method that hands it back — so it is held here until the
+/// connect window opens and asks for it with [`connect_pending_pairing`].
+/// Without this buffer a request a phone made while the window was closed would
+/// be lost: the window is created *after* the signal fires, and its listener
+/// attaches later still.
+#[derive(Default)]
+pub struct PendingPairing(pub std::sync::Mutex<Option<ConnectPairingRequest>>);
+
 /// Borrows the shared session connection.
 ///
 /// Returns `None` rather than an error when the bus is unavailable: every
@@ -226,6 +261,91 @@ pub async fn connect_webcam_state(app: AppHandle) -> Result<ConnectWebcamState, 
     call::<(), ConnectWebcamState>(&app, "WebcamState", &()).await
 }
 
+/// The channel peers the service sees now.
+///
+/// Empty on no service or no peers, like the device list — to the panel they
+/// are the same nothing.
+#[tauri::command]
+pub async fn connect_list_peers(app: AppHandle) -> Vec<ConnectPeer> {
+    let rows: Vec<(String, String, String, String, bool, bool)> =
+        call(&app, "ListPeers", &()).await.unwrap_or_default();
+    rows.into_iter()
+        .map(
+            |(device_id, name, kind, fingerprint, paired, connected)| ConnectPeer {
+                device_id,
+                name,
+                kind,
+                fingerprint,
+                paired,
+                connected,
+            },
+        )
+        .collect()
+}
+
+/// Asks to pair with a discovered peer. Both screens then show the same code.
+/// `false` means the peer's address was not known to try it.
+#[tauri::command]
+pub async fn connect_request_pairing(app: AppHandle, device_id: String) -> bool {
+    call::<_, bool>(&app, "RequestPairing", &(device_id,))
+        .await
+        .unwrap_or(false)
+}
+
+/// Confirms or rejects the pending pairing request, and clears it either way.
+///
+/// The error is passed through, unlike the listing commands: this runs because
+/// the person pressed a button on a trust decision, and a confirmation that
+/// silently does nothing is the worst outcome of the three.
+#[tauri::command]
+pub async fn connect_confirm_pairing(
+    app: AppHandle,
+    device_id: String,
+    accept: bool,
+) -> Result<bool, String> {
+    let result = call::<_, bool>(&app, "ConfirmPairing", &(device_id.clone(), accept)).await;
+    if let Some(state) = app.try_state::<PendingPairing>() {
+        if let Ok(mut pending) = state.0.lock() {
+            if pending.as_ref().is_some_and(|p| p.device_id == device_id) {
+                *pending = None;
+            }
+        }
+    }
+    result
+}
+
+/// The pairing request waiting to be confirmed, if any. The connect window asks
+/// for it on open, because that window is created after the signal that carries
+/// the code. See [`PendingPairing`].
+#[tauri::command]
+pub fn connect_pending_pairing(app: AppHandle) -> Option<ConnectPairingRequest> {
+    let state = app.try_state::<PendingPairing>()?;
+    let pending = state.0.lock().ok()?;
+    pending.clone()
+}
+
+/// Shows the connect menu window, creating it if needed, without hiding it when
+/// it is already open — unlike `toggle_connect_menu`, because a pairing request
+/// must never hide a window the person is already reading.
+fn show_connect_menu(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("connect") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    } else {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if crate::windows_apps::create_connect_window(app.clone())
+                .await
+                .is_ok()
+            {
+                if let Some(window) = app.get_webview_window("connect") {
+                    crate::commands::webkit::tune_window(&window);
+                }
+            }
+        });
+    }
+}
+
 /// Forwards the service's signals to the panel as Tauri events.
 ///
 /// Without this the panel would have to poll to notice a phone, which is the
@@ -295,6 +415,32 @@ pub async fn watch_signals(app: AppHandle) -> Result<(), Box<dyn std::error::Err
                 "WebcamChanged" => {
                     if let Ok(state) = message.body().deserialize::<ConnectWebcamState>() {
                         let _ = app.emit("connect-webcam-changed", state);
+                    }
+                }
+                // El conjunto de pares cambió; la ventana de connect lo repinta
+                // con `ListPeers`.
+                "PeersChanged" => {
+                    let _ = app.emit("connect-peers-changed", ());
+                }
+                // El código de verificación llega sólo acá: se guarda para que la
+                // ventana de connect lo pida al abrir, se abre esa ventana, y se
+                // emite para la que ya estuviera abierta.
+                "PairingRequested" => {
+                    if let Ok((device_id, name, verification)) =
+                        message.body().deserialize::<(String, String, String)>()
+                    {
+                        let request = ConnectPairingRequest {
+                            device_id,
+                            name,
+                            verification,
+                        };
+                        if let Some(state) = app.try_state::<PendingPairing>() {
+                            if let Ok(mut pending) = state.0.lock() {
+                                *pending = Some(request.clone());
+                            }
+                        }
+                        show_connect_menu(&app);
+                        let _ = app.emit("connect-pairing-requested", request);
                     }
                 }
                 _ => {}
