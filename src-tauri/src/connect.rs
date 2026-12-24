@@ -292,11 +292,14 @@ pub async fn connect_request_pairing(app: AppHandle, device_id: String) -> bool 
         .unwrap_or(false)
 }
 
-/// Confirms or rejects the pending pairing request, and clears it either way.
+/// Confirms or rejects the pending pairing request, clearing it only once the
+/// daemon has acknowledged the decision.
 ///
 /// The error is passed through, unlike the listing commands: this runs because
 /// the person pressed a button on a trust decision, and a confirmation that
-/// silently does nothing is the worst outcome of the three.
+/// silently does nothing is the worst outcome of the three. On a failed call the
+/// buffered code is kept, so the window can show the error and let the person
+/// retry instead of losing the only copy of the code.
 #[tauri::command]
 pub async fn connect_confirm_pairing(
     app: AppHandle,
@@ -304,10 +307,12 @@ pub async fn connect_confirm_pairing(
     accept: bool,
 ) -> Result<bool, String> {
     let result = call::<_, bool>(&app, "ConfirmPairing", &(device_id.clone(), accept)).await;
-    if let Some(state) = app.try_state::<PendingPairing>() {
-        if let Ok(mut pending) = state.0.lock() {
-            if pending.as_ref().is_some_and(|p| p.device_id == device_id) {
-                *pending = None;
+    if result.is_ok() {
+        if let Some(state) = app.try_state::<PendingPairing>() {
+            if let Ok(mut pending) = state.0.lock() {
+                if pending.as_ref().is_some_and(|p| p.device_id == device_id) {
+                    *pending = None;
+                }
             }
         }
     }

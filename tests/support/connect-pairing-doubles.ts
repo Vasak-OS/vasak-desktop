@@ -26,6 +26,16 @@ export const ConnectPairingPrompt = defineComponent({
 export const pairingState = {
 	pending: null as { device_id: string; name: string; verification: string } | null,
 	confirmed: [] as Array<{ deviceId: string; accept: boolean }>,
+	/** Cuántas veces la vista le preguntó al servicio por el pedido pendiente. */
+	pendingCalls: 0,
+	/** Si es una promesa, `pendingConnectPairing` espera a que se resuelva (el arranque queda a medias). */
+	pendingGate: null as Promise<void> | null,
+	/** Si está, `confirmConnectPairing` rechaza con este error (el demonio no contestó). */
+	confirmError: null as Error | null,
+	/** Si es una promesa, `confirmConnectPairing` espera a que se resuelva (la decisión queda en vuelo). */
+	confirmGate: null as Promise<void> | null,
+	/** Cuántas veces se llamó a `confirmConnectPairing`, falle o no. */
+	confirmCalls: 0,
 };
 
 export const listConnectDevices = async () => [];
@@ -33,8 +43,15 @@ export const listConnectApps = async () => [];
 export const listConnectRunning = async () => [];
 export const launchConnectApp = async () => 0;
 export const stopConnectApp = async () => true;
-export const pendingConnectPairing = async () => pairingState.pending;
+export const pendingConnectPairing = async () => {
+	pairingState.pendingCalls++;
+	if (pairingState.pendingGate) await pairingState.pendingGate;
+	return pairingState.pending;
+};
 export const confirmConnectPairing = async (deviceId: string, accept: boolean) => {
+	pairingState.confirmCalls++;
+	if (pairingState.confirmGate) await pairingState.confirmGate;
+	if (pairingState.confirmError) throw pairingState.confirmError;
 	pairingState.confirmed.push({ deviceId, accept });
 	return true;
 };

@@ -32,12 +32,25 @@ const original: Partial<Internals> = {};
 /** Emite un evento de Tauri como lo haría el backend. */
 const emit = (event: string, payload: unknown) => handlers.get(event)?.({ event, id: 0, payload });
 
+/** Espera a que se cumpla la condición; si tras 200 vueltas no, lanza (una espera vencida no es un éxito). */
 async function until(condition: () => boolean) {
-	for (let i = 0; i < 200 && !condition(); i++) {
+	let met = condition();
+	for (let i = 0; i < 200 && !met; i++) {
 		await nextTick();
 		await new Promise((resolve) => setTimeout(resolve, 5));
+		met = condition();
 	}
+	if (!met) throw new Error(`la condición no se cumplió: ${condition.toString()}`);
 }
+
+const settle = async (ms = 30) => {
+	await nextTick();
+	await new Promise((resolve) => setTimeout(resolve, ms));
+	await nextTick();
+};
+
+/** Las veces que la vista pidió esconder la ventana. */
+let hides = 0;
 
 const request = { device_id: 'dev-1', name: 'Pixel de Ana', verification: '482 915' };
 
@@ -59,6 +72,12 @@ beforeEach(() => {
 	callbacks.clear();
 	pairingState.pending = null;
 	pairingState.confirmed.length = 0;
+	pairingState.pendingCalls = 0;
+	pairingState.pendingGate = null;
+	pairingState.confirmError = null;
+	pairingState.confirmGate = null;
+	pairingState.confirmCalls = 0;
+	hides = 0;
 	internals().transformCallback = (cb) => {
 		const id = nextId++;
 		callbacks.set(id, cb);
@@ -69,6 +88,7 @@ beforeEach(() => {
 			handlers.set(args.event, callbacks.get(args.handler) as (event: unknown) => void);
 			return args.handler;
 		}
+		if (cmd === 'plugin:window|hide') hides++;
 		return original.invoke?.(cmd, args);
 	};
 });
@@ -89,7 +109,9 @@ const answer = async (view: ReturnType<typeof mount>, key: string) => {
 describe('el menú de Connect con un pedido de vinculación', () => {
 	test('sin pedido pendiente no muestra el aviso', async () => {
 		const view = mount(Menu, { attachTo: document.body });
-		await until(() => handlers.has('connect-pairing-requested'));
+		// Con la consulta del pendiente ya contestada: sin esto la ausencia sería trivial.
+		await until(() => handlers.has('connect-pairing-requested') && pairingState.pendingCalls > 0);
+		await settle();
 		expect(view.text()).not.toContain('482 915');
 		expect(view.text()).not.toContain('pairingTitle');
 		view.unmount();
@@ -140,6 +162,108 @@ describe('el menú de Connect con un pedido de vinculación', () => {
 
 		expect(pairingState.confirmed).toEqual([{ deviceId: 'dev-1', accept: false }]);
 		expect(prompt(view).exists()).toBe(false);
+		view.unmount();
+	});
+
+	test('si la respuesta falla el aviso sigue a la vista con el error y se puede reintentar', async () => {
+		pairingState.pending = request;
+		pairingState.confirmError = new Error('el demonio no contestó');
+		const view = mount(Menu, { attachTo: document.body });
+		await until(() => view.text().includes('482 915'));
+
+		await answer(view, 'pairingConfirm');
+		await until(() => view.text().includes('pairingError'));
+
+		expect(view.text()).toContain('482 915');
+		expect(prompt(view).exists()).toBe(true);
+
+		pairingState.confirmError = null;
+		await answer(view, 'pairingConfirm');
+		await until(() => !view.text().includes('482 915'));
+		expect(pairingState.confirmed).toEqual([{ deviceId: 'dev-1', accept: true }]);
+		expect(view.text()).not.toContain('pairingError');
+		view.unmount();
+	});
+
+	test('un segundo click con la decisión en vuelo no dispara otra llamada', async () => {
+		pairingState.pending = request;
+		let release: () => void = () => {};
+		pairingState.confirmGate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const view = mount(Menu, { attachTo: document.body });
+		await until(() => view.text().includes('482 915'));
+
+		await answer(view, 'pairingConfirm');
+		await answer(view, 'pairingConfirm');
+		await answer(view, 'pairingReject');
+		expect(pairingState.confirmCalls).toBe(1);
+		expect(view.text()).toContain('482 915');
+
+		release();
+		await until(() => !view.text().includes('482 915'));
+		expect(pairingState.confirmCalls).toBe(1);
+		view.unmount();
+	});
+
+	test('si la ventana iba a esconderse y llega un pedido, el código queda a la vista', async () => {
+		const view = mount(Menu, { attachTo: document.body });
+		await until(() => handlers.has('connect-pairing-requested') && handlers.has('tauri://blur'));
+		await settle();
+		const card = view.find('.window-border');
+
+		// Pierde el foco: se agenda el cierre y la tarjeta se esconde.
+		emit('tauri://blur', { payload: false });
+		await nextTick();
+		expect((card.element as HTMLElement).style.display).toBe('none');
+
+		emit('connect-pairing-requested', request);
+		await until(() => view.text().includes('482 915'));
+		await settle(400); // más que los 200 ms del cierre agendado
+
+		expect(hides).toBe(0);
+		expect(view.text()).toContain('482 915');
+		expect((card.element as HTMLElement).style.display).not.toBe('none');
+		view.unmount();
+	});
+
+	test('un pedido que llega por evento durante el arranque no se pierde', async () => {
+		let release: () => void = () => {};
+		pairingState.pendingGate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const view = mount(Menu, { attachTo: document.body });
+		// El arranque sigue a medias: la consulta del pendiente no contestó.
+		await until(() => pairingState.pendingCalls > 0);
+		await until(() => handlers.has('connect-pairing-requested'));
+
+		emit('connect-pairing-requested', request);
+		await until(() => view.text().includes('482 915'));
+
+		release();
+		await settle();
+		expect(view.text()).toContain('Pixel de Ana');
+		expect(view.text()).toContain('482 915');
+		view.unmount();
+	});
+
+	test('un pendiente que contesta tarde no pisa un pedido ya recibido por evento', async () => {
+		let release: () => void = () => {};
+		pairingState.pendingGate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		pairingState.pending = { device_id: 'dev-old', name: 'Tablet vieja', verification: '111 111' };
+		const view = mount(Menu, { attachTo: document.body });
+		await until(() => pairingState.pendingCalls > 0);
+		await until(() => handlers.has('connect-pairing-requested'));
+
+		emit('connect-pairing-requested', request);
+		await until(() => view.text().includes('482 915'));
+
+		release();
+		await settle();
+		expect(view.text()).toContain('482 915');
+		expect(view.text()).not.toContain('111 111');
 		view.unmount();
 	});
 

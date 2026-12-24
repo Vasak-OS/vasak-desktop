@@ -50,6 +50,10 @@ const loading = ref(false);
 const errorMessage = ref('');
 const leaving = ref(false);
 const pairing: Ref<ConnectPairingRequest | null> = ref(null);
+// Mientras una decisión está en vuelo: evita el doble envío y, si la llamada
+// falla, deja el error a la vista sin bajar el prompt.
+const submitting = ref(false);
+const pairingError = ref('');
 
 const device = computed(() => devices.value.find((d) => d.serial === selected.value));
 
@@ -125,24 +129,46 @@ const close = async (app: ConnectApp) => {
 };
 
 /**
- * Answers the pending pairing request and drops the prompt. Clearing `pairing`
- * first stops the two buttons from firing twice on a quick double-click; the
- * service clears its own copy when the call lands.
+ * Answers the pending pairing request. The prompt stays up until the daemon
+ * acknowledges the decision: `submitting` blocks a second click meanwhile, and a
+ * failed call leaves the code on screen with an error so it can be retried
+ * instead of vanishing — the backend keeps its own copy on failure too.
  */
 const resolvePairing = async (accept: boolean) => {
 	const request = pairing.value;
-	if (!request) return;
-	pairing.value = null;
+	if (!request || submitting.value) return;
+	submitting.value = true;
+	pairingError.value = '';
 	try {
 		await confirmConnectPairing(request.device_id, accept);
+		pairing.value = null;
 	} catch (error) {
 		logError('No se pudo responder al pedido de vinculación:', error);
+		pairingError.value = t('views.connect.pairingError');
+	} finally {
+		submitting.value = false;
 	}
 };
 
 // Se guarda el timer del cierre para cancelarlo al desmontar: sin esto dispara
 // `menuWindow.hide()` después de que las pruebas quitaron el stub de Tauri.
 let closeTimeout: ReturnType<typeof setTimeout> | null = null;
+
+const cancelClose = () => {
+	if (closeTimeout !== null) {
+		clearTimeout(closeTimeout);
+		closeTimeout = null;
+	}
+	leaving.value = false;
+};
+
+// Instala un pedido de vinculación a la vista y cancela cualquier cierre en
+// curso: el código tiene que quedar visible para comparar con el teléfono,
+// aunque la ventana justo estuviera por esconderse.
+const showPairing = (request: ConnectPairingRequest) => {
+	cancelClose();
+	pairing.value = request;
+};
 
 const closeAfterAnimation = () => {
 	// Nunca esconder la ventana con un pedido de vinculación a la vista: la
@@ -151,6 +177,14 @@ const closeAfterAnimation = () => {
 	if (leaving.value) return;
 	leaving.value = true;
 	closeTimeout = setTimeout(() => {
+		closeTimeout = null;
+		// Un pedido pudo entrar mientras corría el timer: se revisa de nuevo
+		// antes de esconder, porque el timer ya agendado sigue vivo aunque
+		// después se cancele desde otro lado.
+		if (pairing.value) {
+			leaving.value = false;
+			return;
+		}
 		menuWindow.hide().catch(() => {
 			/* already gone */
 		});
@@ -164,13 +198,26 @@ const onKeydown = (event: KeyboardEvent) => {
 const unlisteners: UnlistenFn[] = [];
 
 onMounted(async () => {
+	// El listener del pedido de vinculación se registra antes que nada: un
+	// pedido que entra durante el arranque se perdería si primero se leyera el
+	// buffer y recién después se suscribiera, con awaits en el medio.
+	const pairingUnlisten = await listen<ConnectPairingRequest>(
+		'connect-pairing-requested',
+		(event) => {
+			showPairing(event.payload);
+		}
+	);
+	unlisteners.push(pairingUnlisten);
+
 	await loadDevices();
 	running.value = await listConnectRunning();
 
 	// El código de verificación llega sólo por señal, y esta ventana se crea
-	// después de que esa señal se emitió: al abrir se pregunta si quedó uno.
+	// después de que esa señal se emitió: al abrir se pregunta si quedó uno. No
+	// se pisa un pedido que ya haya llegado por evento mientras tanto.
 	try {
-		pairing.value = await pendingConnectPairing();
+		const pending = await pendingConnectPairing();
+		if (pending && !pairing.value) showPairing(pending);
 	} catch (error) {
 		logError('No se pudo leer el pedido de vinculación pendiente:', error);
 	}
@@ -197,23 +244,14 @@ onMounted(async () => {
 		)
 	);
 
-	// Un pedido de vinculación que entra con la ventana ya abierta: el buffer del
-	// backend cubre el caso de abrirla recién, este cubre el de tenerla abierta.
-	const pairingUnlisten = await listen<ConnectPairingRequest>(
-		'connect-pairing-requested',
-		(event) => {
-			pairing.value = event.payload;
-		}
-	);
-	unlisteners.push(pairingUnlisten);
-
 	document.addEventListener('keydown', onKeydown);
 	menuWindow
 		.onFocusChanged(({ payload: focused }) => {
 			if (focused) {
-				leaving.value = false;
 				// Reopened after being hidden: the phone may have been unplugged
-				// or authorised while nobody was looking at this window.
+				// or authorised while nobody was looking at this window. Recuperar
+				// el foco también cancela un cierre en curso.
+				cancelClose();
 				void loadDevices();
 				return;
 			}
@@ -243,6 +281,9 @@ onBeforeUnmount(() => {
         @confirm="resolvePairing(true)"
         @reject="resolvePairing(false)"
       />
+      <AlertMessage v-if="pairing && pairingError" tone="error">
+        {{ pairingError }}
+      </AlertMessage>
 
       <header class="flex min-w-0 items-center gap-3">
         <ThemeIcon name="smartphone" :size="32" />
