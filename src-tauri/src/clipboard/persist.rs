@@ -12,9 +12,10 @@
 //! archivo se crea con permisos `0600` —sólo su dueño lo lee— porque puede
 //! contener texto copiado a mano que ningún centinela marcó. El filtrado de
 //! secretos (`store::should_skip`) ocurre aguas arriba, en el vigía: lo que un
-//! centinela descarta nunca entra al anillo, así que tampoco llega acá. Lo que la
-//! persona borró a mano se guarda en `hidden` para que **no resucite** tras
-//! reiniciar.
+//! centinela descarta nunca entra al anillo, así que tampoco llega acá. De lo que
+//! la persona borró a mano se guarda en `hidden` sólo un **digest**, no el texto,
+//! para que **no resucite** tras reiniciar sin dejar en disco en claro justo lo
+//! que se eligió borrar.
 //!
 //! El cifrado con `vasak-keyring` queda como seguimiento: hoy `rusqlite` se
 //! compila con SQLite liso (`bundled`, sin SQLCipher) y el escritorio no depende
@@ -24,7 +25,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use super::store::Entry;
 
@@ -32,15 +33,21 @@ use super::store::Entry;
 /// cuando el formato de las tablas cambie de forma incompatible.
 pub const SCHEMA_VERSION: i64 = 1;
 
+/// La clave de `meta` que guarda el próximo id libre.
+const NEXT_ID_KEY: &str = "next_id";
+
 /// Lo que se recupera del disco al arrancar: el anillo, la tumba y el próximo id
 /// libre, listos para sembrar el almacén en memoria.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Loaded {
     /// El historial, de lo más reciente a lo más viejo (igual que el anillo vivo).
     pub ring: VecDeque<Entry>,
-    /// Los textos que la persona borró a mano: no se vuelven a guardar.
+    /// Los **digests** de los textos que la persona borró a mano, no los textos:
+    /// alcanza para no readmitirlos (`hidden.contains`) sin dejar en disco en
+    /// claro lo que se borró. Ver [`super::store::digest`].
     pub hidden: HashSet<String>,
-    /// El id más alto visto, para que los nuevos no colisionen con los cargados.
+    /// El próximo id libre, guardado aparte para que un id no se reutilice aunque
+    /// su entrada se haya borrado o podado antes de cerrar.
     pub next_id: u64,
 }
 
@@ -53,9 +60,11 @@ pub struct Db {
 
 impl Db {
     /// Abre (o crea) la base en `path` y deja el esquema listo. El archivo se
-    /// restringe a su dueño (`0600`): puede contener texto sensible copiado a
-    /// mano.
+    /// crea ya con permisos `0600` —sólo su dueño lo lee— antes de abrir la
+    /// conexión, porque puede contener texto sensible copiado a mano que ningún
+    /// centinela marcó.
     pub fn open(path: &Path) -> rusqlite::Result<Db> {
+        precreate_private(path);
         let conn = Connection::open(path)?;
         init_schema(&conn)?;
         restrict_permissions(path);
@@ -70,14 +79,15 @@ impl Db {
         Ok(Db { conn })
     }
 
-    /// Lee toda la base a un [`Loaded`]. El historial vuelve ordenado de lo más
-    /// reciente a lo más viejo —por `created` y, a igualdad, por `id`
-    /// descendente— para respetar el invariante del anillo. `next_id` es el id
-    /// más alto guardado (0 con la base vacía).
+    /// Lee toda la base a un [`Loaded`]. El historial vuelve en el mismo orden en
+    /// que se guardó —por `position`, el índice en el anillo—, así se reconstruye
+    /// el orden vivo exacto en vez de inferirlo de la fecha (que el reloj hacia
+    /// atrás o dos copias en el mismo milisegundo podrían desordenar). `next_id`
+    /// sale de `meta`; si falta (una base vieja), cae al id más alto guardado.
     pub fn load(&self) -> rusqlite::Result<Loaded> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, text, created, pinned FROM history ORDER BY created DESC, id DESC",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, text, created, pinned FROM history ORDER BY position")?;
         let rows = stmt.query_map([], |row| {
             Ok(Entry {
                 id: row.get::<_, i64>(0)? as u64,
@@ -88,17 +98,19 @@ impl Db {
         })?;
 
         let mut ring = VecDeque::new();
-        let mut next_id = 0_u64;
+        let mut max_id = 0_u64;
         for row in rows {
             let entry = row?;
-            next_id = next_id.max(entry.id);
+            max_id = max_id.max(entry.id);
             ring.push_back(entry);
         }
 
-        let mut stmt = self.conn.prepare("SELECT text FROM hidden")?;
+        let mut stmt = self.conn.prepare("SELECT digest FROM hidden")?;
         let hidden = stmt
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<HashSet<String>>>()?;
+
+        let next_id = self.read_next_id()?.unwrap_or(max_id);
 
         Ok(Loaded {
             ring,
@@ -107,63 +119,134 @@ impl Db {
         })
     }
 
-    /// Reescribe la base entera con `ring` y `hidden`, todo en una transacción.
+    /// El `next_id` guardado en `meta`, si está y es un número.
+    fn read_next_id(&self) -> rusqlite::Result<Option<u64>> {
+        let stored: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                [NEXT_ID_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(stored.and_then(|value| value.parse().ok()))
+    }
+
+    /// Reescribe la base entera con `ring`, `hidden` y `next_id`, todo en una
+    /// transacción.
     ///
     /// Es un volcado completo, no un diff: el almacén en memoria manda, y escribir
     /// el estado entero —acotado por la retención— es más simple y robusto que
-    /// seguir cada operación con su propio `INSERT`/`DELETE`. Si la transacción
-    /// falla, la base queda como estaba (lo de antes, no a medias).
+    /// seguir cada operación con su propio `INSERT`/`DELETE`. Cada entrada guarda
+    /// su `position` (el índice en el anillo), para recuperar el orden exacto. Si
+    /// la transacción falla, la base queda como estaba (lo de antes, no a medias).
     pub fn save(
         &mut self,
         ring: &VecDeque<Entry>,
         hidden: &HashSet<String>,
+        next_id: u64,
     ) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM history", [])?;
         {
             let mut insert = tx.prepare(
-                "INSERT INTO history (id, text, created, pinned) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO history (id, text, created, pinned, position) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
-            for entry in ring {
+            for (position, entry) in ring.iter().enumerate() {
                 insert.execute(rusqlite::params![
                     entry.id as i64,
                     entry.text,
                     entry.created as i64,
                     entry.pinned as i64,
+                    position as i64,
                 ])?;
             }
         }
         tx.execute("DELETE FROM hidden", [])?;
         {
-            let mut insert = tx.prepare("INSERT INTO hidden (text) VALUES (?1)")?;
-            for text in hidden {
-                insert.execute([text])?;
+            let mut insert = tx.prepare("INSERT INTO hidden (digest) VALUES (?1)")?;
+            for digest in hidden {
+                insert.execute([digest])?;
             }
         }
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+            rusqlite::params![NEXT_ID_KEY, next_id.to_string()],
+        )?;
         tx.commit()
     }
 }
 
-/// Deja las tablas y el índice listos. Idempotente (`IF NOT EXISTS`): abrir una
-/// base que ya existe no la toca. El `meta` guarda la versión del esquema.
+/// Deja las tablas y el índice listos, y fija los pragmas de la conexión.
+/// Idempotente (`IF NOT EXISTS`): abrir una base que ya existe no la toca.
+///
+/// - `secure_delete` hace que un `DELETE` sobrescriba las páginas liberadas, para
+///   que el texto borrado no sobreviva en el espacio libre del archivo.
+/// - `synchronous = NORMAL` baja el costo de fsync por escritura; con el journal
+///   por omisión es seguro ante una caída de la app (sólo un corte de luz podría
+///   perder la última transacción, aceptable para un historial de portapapeles).
 fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS history (
-             id      INTEGER PRIMARY KEY,
-             text    TEXT    NOT NULL,
-             created INTEGER NOT NULL,
-             pinned  INTEGER NOT NULL DEFAULT 0
+        "PRAGMA secure_delete = ON;
+         PRAGMA synchronous = NORMAL;
+         CREATE TABLE IF NOT EXISTS history (
+             id       INTEGER PRIMARY KEY,
+             text     TEXT    NOT NULL,
+             created  INTEGER NOT NULL,
+             pinned   INTEGER NOT NULL DEFAULT 0,
+             position INTEGER NOT NULL DEFAULT 0
          );
          CREATE INDEX IF NOT EXISTS history_created ON history (created);
-         CREATE TABLE IF NOT EXISTS hidden (text TEXT PRIMARY KEY);
+         CREATE TABLE IF NOT EXISTS hidden (digest TEXT PRIMARY KEY);
          CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
     )?;
-    conn.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?1)",
-        [SCHEMA_VERSION.to_string()],
-    )?;
+    write_schema_version(conn)
+}
+
+/// Marca la versión del esquema sin **degradar** una base más nueva: si ya tiene
+/// una versión mayor (de una build posterior), se la deja como está en vez de
+/// pisarla. Hoy no hay migraciones; es una guarda para cuando las haya.
+fn write_schema_version(conn: &Connection) -> rusqlite::Result<()> {
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|value| value.parse().ok());
+    if existing.map_or(true, |version| version < SCHEMA_VERSION) {
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?1)",
+            [SCHEMA_VERSION.to_string()],
+        )?;
+    }
     Ok(())
 }
+
+/// Crea el archivo vacío con `0600` **antes** de abrir la conexión, para que
+/// nunca exista con los permisos del umask (típico `0644`) ni un instante. Si ya
+/// existe no lo toca. Un fallo no es fatal: [`restrict_permissions`] vuelve a
+/// aplicar `0600` después de abrir.
+#[cfg(unix)]
+fn precreate_private(path: &Path) {
+    use std::os::unix::fs::OpenOptionsExt;
+    if path.exists() {
+        return;
+    }
+    if let Err(error) = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        log::warn!("[portapapeles] no se pudo pre-crear la base con 0600: {error}");
+    }
+}
+
+#[cfg(not(unix))]
+fn precreate_private(_path: &Path) {}
 
 /// Restringe el archivo a su dueño (`0600`). Un fallo acá no es fatal —la base ya
 /// está bajo `$HOME`—, pero se deja rastro: es una medida de privacidad.

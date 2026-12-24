@@ -35,6 +35,11 @@ pub const DEFAULT_RETENTION_COUNT: usize = CAPACITY;
 /// historial de portapapeles; `0` la apaga.
 pub const DEFAULT_RETENTION_DAYS: u64 = 30;
 
+/// Techo de `retentionCount`. Cada cambio reescribe el anillo entero a disco bajo
+/// el candado; un valor desmesurado haría cada copia O(n) de I/O. Diez mil
+/// entradas son de sobra para un historial de portapapeles y acotan el costo.
+pub const MAX_RETENTION_COUNT: usize = 10_000;
+
 /// Los ajustes resueltos: si se persiste y, si se persiste, con qué retención.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -56,23 +61,22 @@ impl Default for Settings {
     }
 }
 
-/// Lee los ajustes del contenido de `vasak.conf`. Función pura, para probar el
+/// Parsea los ajustes del contenido de `vasak.conf`. Función pura, para probar el
 /// parseo sin disco.
 ///
-/// Lo que falta, no es del tipo esperado, o el JSON está roto, cae al default:
-/// un archivo ilegible no debe prender la persistencia sin que la persona lo
-/// haya pedido. `retentionCount` se acota a 1 como mínimo —un tope de 0 dejaría
-/// el historial sin poder guardar nada no fijado— y `retentionDays` admite `0`
-/// (sin límite de tiempo).
-pub fn settings_from_config(content: &str) -> Settings {
+/// Devuelve `None` sólo cuando el JSON **no se pudo parsear** (archivo roto o a
+/// medias, p. ej. leído mientras el gestor lo reescribe): el que llama no debe
+/// tomar eso por un «apagá la persistencia», porque eso borraría la base. Un JSON
+/// válido **sin** la sección `clipboard` sí es un estado legítimo (nadie configuró
+/// nada) y devuelve el default efímero. Dentro de la sección, lo que falta o no es
+/// del tipo esperado cae al default de esa clave. `retentionCount` se acota entre
+/// 1 —un tope de 0 no dejaría guardar nada no fijado— y [`MAX_RETENTION_COUNT`];
+/// `retentionDays` admite `0` (sin límite de tiempo).
+pub fn settings_from_config(content: &str) -> Option<Settings> {
     let default = Settings::default();
-    let Some(section) = serde_json::from_str::<serde_json::Value>(content)
-        .ok()
-        .as_ref()
-        .and_then(|config| config.get(SECTION))
-        .cloned()
-    else {
-        return default;
+    let config: serde_json::Value = serde_json::from_str(content).ok()?;
+    let Some(section) = config.get(SECTION) else {
+        return Some(default);
     };
 
     let persist = section
@@ -83,7 +87,7 @@ pub fn settings_from_config(content: &str) -> Settings {
     let cap = section
         .get("retentionCount")
         .and_then(serde_json::Value::as_u64)
-        .map(|count| count.max(1) as usize)
+        .map(|count| count.clamp(1, MAX_RETENTION_COUNT as u64) as usize)
         .unwrap_or(default.retention.cap);
 
     let max_age_days = section
@@ -91,19 +95,26 @@ pub fn settings_from_config(content: &str) -> Settings {
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(default.retention.max_age_days);
 
-    Settings {
+    Some(Settings {
         persist,
         retention: RetentionPolicy { cap, max_age_days },
-    }
+    })
 }
 
-/// Los ajustes que hay puestos ahora mismo. Sin archivo o ilegible: el default
-/// efímero. Respeta `VASAK_CONFIG_PATH` igual que el resto del escritorio.
-pub fn read_settings() -> Settings {
-    let content = crate::panel_position::config_path()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .unwrap_or_default();
-    settings_from_config(&content)
+/// Los ajustes que hay puestos ahora mismo, o `None` si `vasak.conf` no se pudo
+/// leer o parsear.
+///
+/// `None` significa «no sé»: el que llama no debe apagar ni borrar nada ante un
+/// archivo ilegible (ver [`settings_from_config`]). Un archivo **ausente** no es
+/// ilegible: es un sistema sin configurar, así que devuelve el default efímero.
+/// Respeta `VASAK_CONFIG_PATH` igual que el resto del escritorio.
+pub fn read_settings() -> Option<Settings> {
+    let path = crate::panel_position::config_path()?;
+    match std::fs::read_to_string(&path) {
+        Ok(content) => settings_from_config(&content),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Settings::default()),
+        Err(_) => None,
+    }
 }
 
 #[cfg(test)]

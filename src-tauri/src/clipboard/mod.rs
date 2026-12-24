@@ -45,12 +45,24 @@ fn db_path(app: &AppHandle) -> Option<std::path::PathBuf> {
         .map(|dir| dir.join("clipboard").join("history.db"))
 }
 
+/// Crea la carpeta de la base restringida a su dueño (`0700`). La base puede
+/// contener texto sensible; su carpeta no debería ser legible por otros usuarios.
+fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
 /// Abre la base del historial, creando su carpeta. `None` si no se pudo (sin
 /// carpeta de datos, o la base ilegible): el historial sigue en memoria.
 fn open_db(app: &AppHandle) -> Option<persist::Db> {
     let path = db_path(app)?;
     if let Some(parent) = path.parent() {
-        if let Err(error) = std::fs::create_dir_all(parent) {
+        if let Err(error) = create_private_dir(parent) {
             crate::logger::log_warning(&format!(
                 "[portapapeles] no se pudo crear la carpeta de la base: {error}"
             ));
@@ -80,7 +92,9 @@ fn delete_db(app: &AppHandle) {
         let file = std::path::PathBuf::from(raw);
         if file.exists() {
             if let Err(error) = std::fs::remove_file(&file) {
-                crate::logger::log_warning(&format!(
+                // A nivel error: la persona cree que apagó y borró el historial,
+                // y si esto falla el archivo sigue en disco.
+                crate::logger::log_error(&format!(
                     "[portapapeles] no se pudo borrar {}: {error}",
                     file.display()
                 ));
@@ -89,11 +103,40 @@ fn delete_db(app: &AppHandle) {
     }
 }
 
+/// Aparta una base ilegible en `history.db.corrupt` (pisando una copia vieja
+/// apartada) y borra sus sidecars, para no pisar lo que podría recuperarse y para
+/// que la base nueva arranque limpia.
+fn quarantine_db(app: &AppHandle) {
+    let Some(path) = db_path(app) else {
+        return;
+    };
+    let aside = path.with_extension("db.corrupt");
+    if let Err(error) = std::fs::rename(&path, &aside) {
+        crate::logger::log_error(&format!(
+            "[portapapeles] no se pudo apartar la base ilegible {}: {error}",
+            path.display()
+        ));
+    }
+    for suffix in ["-journal", "-wal", "-shm"] {
+        let mut raw = path.clone().into_os_string();
+        raw.push(suffix);
+        let _ = std::fs::remove_file(std::path::PathBuf::from(raw));
+    }
+}
+
 /// Deja la persistencia como pida la configuración al arrancar: si está pedida,
 /// abre la base, carga el historial y empieza a escribir; si no, borra cualquier
 /// base que haya quedado de un opt-in anterior.
+///
+/// Si `vasak.conf` no se pudo leer o parsear, no toca nada: no apaga ni borra
+/// —eso perdería el historial— por un archivo que no se pudo entender.
 fn configure_persistence(app: &AppHandle) {
-    let settings = settings::read_settings();
+    let Some(settings) = settings::read_settings() else {
+        crate::logger::log_warning(
+            "[portapapeles] no se pudo leer la configuración; la persistencia queda como está",
+        );
+        return;
+    };
     if !settings.persist {
         store::disable_persistence();
         delete_db(app);
@@ -102,17 +145,25 @@ fn configure_persistence(app: &AppHandle) {
     let Some(db) = open_db(app) else {
         return;
     };
-    let loaded = match db.load() {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            crate::logger::log_warning(&format!(
-                "[portapapeles] no se pudo leer la base; se empieza vacío: {error}"
-            ));
-            persist::Loaded::default()
+    match db.load() {
+        Ok(loaded) => {
+            store::enable_persistence(db, settings.retention, loaded);
+            crate::logger::log_info("[portapapeles] persistencia encendida");
         }
-    };
-    store::enable_persistence(db, settings.retention, loaded);
-    crate::logger::log_info("[portapapeles] persistencia encendida");
+        Err(error) => {
+            // Base ilegible: se aparta (para poder recuperarla) y se recrea, en vez
+            // de engancharla con un anillo vacío, que al vuelca borraría todo.
+            crate::logger::log_warning(&format!(
+                "[portapapeles] base del historial ilegible; se aparta y se recrea: {error}"
+            ));
+            drop(db);
+            quarantine_db(app);
+            if let Some(fresh) = open_db(app) {
+                store::enable_persistence(fresh, settings.retention, persist::Loaded::default());
+                crate::logger::log_info("[portapapeles] persistencia encendida (base nueva)");
+            }
+        }
+    }
 }
 
 /// Reacciona a los cambios de `vasak.conf` sin reiniciar la sesión, como el
@@ -120,7 +171,11 @@ fn configure_persistence(app: &AppHandle) {
 fn watch_config_changes(app: &AppHandle) {
     let handle = app.clone();
     app.listen("config-changed", move |_| {
-        let settings = settings::read_settings();
+        let Some(settings) = settings::read_settings() else {
+            // Config ilegible o a medias (p. ej. leída mientras se reescribe): se
+            // ignora el evento, nunca se apaga ni se borra por no poder leerla.
+            return;
+        };
         match (settings.persist, store::is_persisting()) {
             // Se prendió en caliente: adopta lo que ya está en memoria y lo vuelca,
             // en vez de recargar del disco y perder lo recién copiado.

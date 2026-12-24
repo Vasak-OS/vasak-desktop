@@ -17,6 +17,7 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::{LazyLock, Mutex};
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::clipboard::persist;
 
@@ -219,13 +220,24 @@ pub fn apply_retention(ring: &mut VecDeque<Entry>, policy: &RetentionPolicy, now
     aged || ring.len() != before
 }
 
+/// El digest hexadecimal (SHA-256) de un texto: la forma en que la tumba
+/// `hidden` identifica lo borrado sin guardarlo en claro. Una colisión
+/// —astronómicamente improbable— sólo evitaría readmitir un texto distinto;
+/// nunca expone el original.
+pub fn digest(text: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
 /// Guarda `text` salvo que esté en la tumba. Devuelve si el anillo cambió.
 ///
-/// La tumba (vasak-desktop#348) son los textos que la persona borró a mano: no
-/// vuelven a entrar aunque la app dueña reofrezca la misma selección —lo que
-/// pasaría, porque borrar una entrada no cambia lo que está vivo en el
-/// portapapeles—. Así un borrado no se deshace solo al instante. Todo lo demás
-/// se delega en [`insert`].
+/// La tumba (vasak-desktop#348) son los **digests** de lo que la persona borró a
+/// mano: no vuelve a entrar aunque la app dueña reofrezca la misma selección —lo
+/// que pasaría, porque borrar una entrada no cambia lo que está vivo en el
+/// portapapeles—. Así un borrado no se deshace solo al instante. Se compara por
+/// digest ([`digest`]) para no tener que guardar el texto borrado en claro. Todo
+/// lo demás se delega en [`insert`].
 pub fn admit(
     ring: &mut VecDeque<Entry>,
     hidden: &HashSet<String>,
@@ -234,7 +246,7 @@ pub fn admit(
     next_id: &mut u64,
     now: u64,
 ) -> bool {
-    if hidden.contains(&text) {
+    if hidden.contains(&digest(&text)) {
         return false;
     }
     insert(ring, text, cap, next_id, now)
@@ -256,9 +268,13 @@ pub fn set_pinned(ring: &mut VecDeque<Entry>, id: u64, pinned: bool, cap: usize)
     true
 }
 
-/// Borra la entrada `id` del anillo y entierra su texto en la tumba `hidden`,
-/// para que no reaparezca si la fuente lo reofrece. Devuelve si existía. Vale
-/// también para una entrada fijada: borrar a mano manda sobre el fijado.
+/// Borra la entrada `id` del anillo y entierra el **digest** de su texto en la
+/// tumba `hidden`, para que no reaparezca si la fuente lo reofrece. Devuelve si
+/// existía. Vale también para una entrada fijada: borrar a mano manda sobre el
+/// fijado.
+///
+/// Se entierra el digest y no el texto para no conservar en claro —en RAM ni, con
+/// la persistencia encendida, en disco— justo lo que la persona eligió borrar.
 pub fn remove(ring: &mut VecDeque<Entry>, hidden: &mut HashSet<String>, id: u64) -> bool {
     let Some(position) = ring.iter().position(|entry| entry.id == id) else {
         return false;
@@ -266,7 +282,7 @@ pub fn remove(ring: &mut VecDeque<Entry>, hidden: &mut HashSet<String>, id: u64)
     let entry = ring
         .remove(position)
         .expect("la posición acaba de encontrarse");
-    hidden.insert(entry.text);
+    hidden.insert(digest(&entry.text));
     true
 }
 
@@ -275,16 +291,18 @@ pub fn remove(ring: &mut VecDeque<Entry>, hidden: &mut HashSet<String>, id: u64)
 struct Store {
     ring: VecDeque<Entry>,
     next_id: u64,
-    /// Los textos que la persona borró a mano: no se vuelven a guardar
-    /// (vasak-desktop#348). Con la persistencia encendida también se guarda en
-    /// disco (`persist.rs`), para que un borrado **no resucite** tras reiniciar.
+    /// Los **digests** de lo que la persona borró a mano (ver [`digest`]): no se
+    /// vuelve a guardar (vasak-desktop#348). Con la persistencia encendida también
+    /// van a disco (`persist.rs`), para que un borrado **no resucite** tras
+    /// reiniciar. Se guarda el digest y no el texto para no conservar en claro
+    /// —en RAM ni en disco— justo lo que se eligió borrar.
     ///
     /// A diferencia del anillo, esta tumba **no tiene tope**: cada borrado de un
-    /// texto distinto guarda su texto completo hasta `clear()` o el cierre de la
-    /// sesión. Es a propósito: ponerle un tope y descartar los más viejos dejaría
+    /// texto distinto guarda su digest hasta `clear()` o el cierre de la sesión.
+    /// Es a propósito: ponerle un tope y descartar los más viejos dejaría
     /// resucitar lo que la persona borró, que es justo lo que la tumba evita. El
     /// crecimiento lo acota el uso —un borrado por texto distinto, a mano—, no un
-    /// límite.
+    /// límite; y un digest por entrada es acotado.
     hidden: HashSet<String>,
     /// La retención en vigor. Por omisión, la de la v1 en memoria
     /// ([`RetentionPolicy::default`]); con la persistencia encendida, la que diga
@@ -303,10 +321,14 @@ impl Store {
     /// cambio.
     fn save(&mut self) {
         let Store {
-            ring, hidden, db, ..
+            ring,
+            hidden,
+            next_id,
+            db,
+            ..
         } = self;
         if let Some(db) = db.as_mut() {
-            if let Err(error) = db.save(ring, hidden) {
+            if let Err(error) = db.save(ring, hidden, *next_id) {
                 log::warn!("[portapapeles] no se pudo persistir el historial: {error}");
             }
         }
@@ -462,17 +484,23 @@ pub fn disable_persistence() {
     guard.policy = RetentionPolicy::default();
 }
 
-/// Cambia la retención con la persistencia encendida, la reaplica y vuelca. Sin
-/// persistencia no hace nada: el tope efímero no se configura.
+/// Cambia la retención con la persistencia encendida, la reaplica y vuelca sólo
+/// si hizo falta. Sin persistencia no hace nada: el tope efímero no se configura.
+///
+/// Si la política no cambió, sale sin tocar nada: `config-changed` se dispara por
+/// cualquier ajuste de `vasak.conf` (el fondo de pantalla, por ejemplo), y no hay
+/// que reescribir la base en cada uno. Si cambió pero no podó nada, el espejo ya
+/// está igual, así que tampoco se vuelca.
 pub fn set_policy(policy: RetentionPolicy) {
     let mut guard = lock();
     let store = &mut *guard;
-    if store.db.is_none() {
+    if store.db.is_none() || store.policy == policy {
         return;
     }
     store.policy = policy;
-    apply_retention(&mut store.ring, &store.policy, now_ms());
-    store.save();
+    if apply_retention(&mut store.ring, &store.policy, now_ms()) {
+        store.save();
+    }
 }
 
 /// Si ahora mismo el historial se está escribiendo a disco.

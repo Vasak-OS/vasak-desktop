@@ -101,6 +101,10 @@ tauri-plugin-vsk-journal = "2"
 # particular SÓLO LECTURA. Sólo se consultan los marcadores (`moz_bookmarks`),
 # nunca el historial.
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+# Digest de lo que se borra del historial del portapapeles (vasak-desktop#344):
+# la tumba `hidden` guarda un SHA-256, no el texto en claro, para no dejar en
+# disco justo lo que la persona eligió borrar.
+sha2 = "0.10"
 
 
 [dev-dependencies]
