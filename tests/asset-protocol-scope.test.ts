@@ -16,11 +16,16 @@ const scope: string[] = config.app.security.assetProtocol.scope;
 
 describe('alcance del asset protocol', () => {
 	test('permite servir los íconos que vasak-connect deja en el cache del usuario', () => {
-		expect(scope).toContain('$HOME/.cache/vasak-connect/**');
+		expect(scope).toContain('$HOME/.cache/vasak-connect/icons/**');
 	});
 
 	test('permite también el cache de vasak-connect vía $CACHE', () => {
-		expect(scope).toContain('$CACHE/vasak-connect/**');
+		expect(scope).toContain('$CACHE/vasak-connect/icons/**');
+	});
+
+	test('no abre el resto del cache de vasak-connect, sólo los íconos', () => {
+		expect(scope).not.toContain('$HOME/.cache/vasak-connect/**');
+		expect(scope).not.toContain('$CACHE/vasak-connect/**');
 	});
 
 	test('conserva el cache de vasak que ya se servía', () => {

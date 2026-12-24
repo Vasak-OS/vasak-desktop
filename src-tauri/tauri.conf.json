@@ -19,8 +19,8 @@
           "$HOME/**",
           "$CACHE/vasak/**",
           "$HOME/.cache/vasak/**",
-          "$CACHE/vasak-connect/**",
-          "$HOME/.cache/vasak-connect/**",
+          "$CACHE/vasak-connect/icons/**",
+          "$HOME/.cache/vasak-connect/icons/**",
           "/usr/share/**",
           "/run/media/**",
           "/mnt/**"
