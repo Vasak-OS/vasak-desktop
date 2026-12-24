@@ -495,7 +495,7 @@ pub fn run() {
             if let Err(error) = create_clipboard_window(&handle) {
                 crate::logger::log_error(&format!("[clipboard] no se pudo crear: {error}"));
             }
-            clipboard::start();
+            clipboard::start(&handle);
             watch_monitor_changes(&handle);
             // El modo juego no se recuerda; si el escritorio anterior se cayó con
             // él puesto, se deshace lo que dejó.
