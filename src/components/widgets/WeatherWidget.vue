@@ -19,7 +19,7 @@ import {
 	weatherIcon,
 	weatherRings,
 } from '@/tools/date-board';
-import { canStep, dayOptions, stepDate, weatherLayout } from '@/tools/weather-widget';
+import { canStep, dayOptions, stepDate, weatherLayout, weatherTiles } from '@/tools/weather-widget';
 
 /**
  * El widget de clima del escritorio, con la estética del clima del tablero de
@@ -129,6 +129,50 @@ const rings = computed(() =>
 		rain: t('components.WeatherWidget.rain'),
 		feelsLike: t('components.WeatherWidget.feelsLike'),
 	})
+);
+
+/**
+ * La hora de un amanecer o atardecer, en el reloj del idioma (12 o 24 horas).
+ *
+ * Open-Meteo las da como `AAAA-MM-DDThh:mm` sin zona, en la del lugar (como las
+ * horas del arco). Se arma la fecha con esas cifras en la zona de la máquina para
+ * que `Intl` muestre esa misma hora de pared, sin correrla —el mismo recurso que
+ * `localHour` de `date-board`—. Si no se puede leer, cadena vacía: el mosaico se
+ * omite.
+ */
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+function timeLabel(iso: string): string {
+	const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso);
+	if (!match) return '';
+	return timeFormat.format(
+		new Date(
+			Number(match[1]),
+			Number(match[2]) - 1,
+			Number(match[3]),
+			Number(match[4]),
+			Number(match[5])
+		)
+	);
+}
+
+/** Los mosaicos de métricas extra del día (vasak-desktop#339). */
+const tiles = computed(() =>
+	weatherTiles(
+		day.value,
+		{
+			uv: t('components.WeatherWidget.uv'),
+			aqi: t('components.WeatherWidget.aqi'),
+			pm25: t('components.WeatherWidget.pm25'),
+			precipitation: t('components.WeatherWidget.precipitation'),
+			gusts: t('components.WeatherWidget.gusts'),
+			pressure: t('components.WeatherWidget.pressure'),
+			visibility: t('components.WeatherWidget.visibility'),
+			sunrise: t('components.WeatherWidget.sunrise'),
+			sunset: t('components.WeatherWidget.sunset'),
+			km: t('components.WeatherWidget.km'),
+		},
+		timeLabel
+	)
 );
 
 /** Hay con qué dibujar cuando el día del pronóstico está. */
@@ -268,6 +312,33 @@ const layout = computed(() =>
           :unit="ring.unit"
           size="sm"
         />
+      </div>
+
+      <!-- Los mosaicos de métricas extra (vasak-desktop#339): amanecer y
+           atardecer, UV, calidad del aire, lluvia en mm, ráfagas, presión y
+           visibilidad. Una fila que se desplaza de costado; muestra sólo los que
+           tienen dato. -->
+      <div
+        v-if="day && layout.showTiles && tiles.length"
+        class="flex min-w-0 gap-[2cqmin] overflow-x-auto pb-[1cqmin]"
+      >
+        <div
+          v-for="tile in tiles"
+          :key="tile.key"
+          class="flex shrink-0 flex-col items-center justify-center gap-[0.5cqmin] rounded-corner-m border border-ui-line bg-ui-surface/60 px-[2.5cqmin] py-[1.5cqmin] text-center"
+          style="min-width: 17cqmin"
+        >
+          <span class="max-w-[22cqmin] truncate text-label-xs text-tx-muted first-letter:uppercase">
+            {{ tile.label }}
+          </span>
+          <span
+            class="font-semibold leading-none tabular-nums text-tx-main"
+            style="font-size: clamp(0.78rem, 9cqmin, 1.05rem)"
+          >
+            {{ tile.display }}
+          </span>
+          <span v-if="tile.unit" class="text-label-xs text-tx-muted">{{ tile.unit }}</span>
+        </div>
       </div>
 
       <!-- Las tarjetas pasantes: los otros días, para elegir uno. El control

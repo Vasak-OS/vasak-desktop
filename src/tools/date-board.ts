@@ -125,6 +125,10 @@ export interface ForecastData {
 		relative_humidity_2m?: number;
 		apparent_temperature?: number;
 		wind_speed_10m?: number;
+		wind_gusts_10m?: number;
+		surface_pressure?: number;
+		uv_index?: number;
+		precipitation?: number;
 	};
 	current_units?: Record<string, string>;
 	hourly?: {
@@ -136,6 +140,11 @@ export interface ForecastData {
 		relative_humidity_2m?: number[];
 		apparent_temperature?: number[];
 		wind_speed_10m?: number[];
+		wind_gusts_10m?: number[];
+		surface_pressure?: number[];
+		uv_index?: number[];
+		precipitation?: number[];
+		visibility?: number[];
 	};
 	hourly_units?: Record<string, string>;
 	daily?: {
@@ -145,6 +154,25 @@ export interface ForecastData {
 		temperature_2m_min?: number[];
 		precipitation_probability_max?: number[];
 		wind_speed_10m_max?: number[];
+		wind_gusts_10m_max?: number[];
+		uv_index_max?: number[];
+		precipitation_sum?: number[];
+		sunrise?: string[];
+		sunset?: string[];
+	};
+	/**
+	 * La calidad del aire de ahora (vasak-desktop#339), de un pedido aparte a la
+	 * API de calidad del aire de Open-Meteo. `useWeather` la pega acá al objeto
+	 * del pronóstico para que viaje por el mismo cache; puede faltar si ese
+	 * pedido falló o si lo guardado es de una versión anterior.
+	 */
+	air_quality?: {
+		current?: {
+			time?: string;
+			european_aqi?: number;
+			pm2_5?: number;
+		};
+		current_units?: Record<string, string>;
 	};
 }
 
@@ -308,13 +336,36 @@ export interface DayWeather {
 	humidity: number | null;
 	rain: number | null;
 	feelsLike: number | null;
-	units: { temperature: string; wind: string };
+	/**
+	 * Las métricas extra (vasak-desktop#339), todas opcionales: el pronóstico
+	 * guardado puede ser de una versión anterior del pedido, o un día del
+	 * pronóstico puede no traer alguna. El índice UV, la presión, las ráfagas, la
+	 * visibilidad (en metros, como la da el servicio), la precipitación en mm y el
+	 * amanecer y el atardecer como los devuelve Open-Meteo (`AAAA-MM-DDThh:mm`, sin
+	 * zona, en la del lugar). El AQI europeo y el PM2.5 son de «ahora»: sólo van en
+	 * el día de hoy, `null` en los demás.
+	 */
+	pressure?: number | null;
+	gusts?: number | null;
+	uv?: number | null;
+	visibility?: number | null;
+	precipitation?: number | null;
+	sunrise?: string | null;
+	sunset?: string | null;
+	aqi?: number | null;
+	pm25?: number | null;
+	units: { temperature: string; wind: string; pressure?: string; precipitation?: string };
 }
 
 function numbers(values: Array<number | null | undefined>): number[] {
 	return values.filter(
 		(value): value is number => typeof value === 'number' && Number.isFinite(value)
 	);
+}
+
+/** Un número utilizable, o `null`: descarta `undefined`, `null` y `NaN`. */
+function finite(value: number | null | undefined): number | null {
+	return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 /** Los valores por hora de un día, de un arreglo paralelo a `hourly.time`. */
@@ -355,11 +406,24 @@ export function dayWeather(
 		temperature:
 			weather.current_units?.temperature_2m ?? weather.hourly_units?.temperature_2m ?? '°C',
 		wind: weather.current_units?.wind_speed_10m ?? weather.hourly_units?.wind_speed_10m ?? 'km/h',
+		pressure:
+			weather.current_units?.surface_pressure ?? weather.hourly_units?.surface_pressure ?? 'hPa',
+		precipitation:
+			weather.hourly_units?.precipitation ?? weather.current_units?.precipitation ?? 'mm',
 	};
 	const current = weather.current;
 
+	// Métricas extra que se leen igual para hoy y para cualquier otro día: la
+	// precipitación acumulada del día y las horas de sol las da `daily`
+	// (vasak-desktop#339). El amanecer y el atardecer llegan como `AAAA-MM-DDThh:mm`
+	// en la zona del lugar; se guardan tal cual y se formatean al mostrarlos.
+	const precipitation = finite(daily.precipitation_sum?.[index]);
+	const sunrise = daily.sunrise?.[index] ?? null;
+	const sunset = daily.sunset?.[index] ?? null;
+
 	if (date === wallDate(now) && typeof current?.temperature_2m === 'number') {
 		const hourIndex = hourIndexOf(weather, now);
+		const air = weather.air_quality?.current;
 		return {
 			date,
 			temperature: current.temperature_2m,
@@ -374,6 +438,17 @@ export function dayWeather(
 				daily.precipitation_probability_max?.[index] ??
 				null,
 			feelsLike: current.apparent_temperature ?? null,
+			// Lo de ahora: presión y ráfagas de `current`, la visibilidad de la hora
+			// en curso. La calidad del aire es de «ahora» y por eso sólo va hoy.
+			pressure: finite(current.surface_pressure),
+			gusts: finite(current.wind_gusts_10m),
+			uv: finite(current.uv_index),
+			visibility: hourIndex >= 0 ? finite(weather.hourly?.visibility?.[hourIndex]) : null,
+			precipitation,
+			sunrise,
+			sunset,
+			aqi: finite(air?.european_aqi),
+			pm25: finite(air?.pm2_5),
 			units,
 		};
 	}
@@ -392,6 +467,18 @@ export function dayWeather(
 			daily.precipitation_probability_max?.[index] ??
 			maxOf(hoursOf(weather, date, 'precipitation_probability')),
 		feelsLike: maxOf(hoursOf(weather, date, 'apparent_temperature')),
+		// El resumen del día: las ráfagas y el UV máximos, la presión media de sus
+		// horas, la visibilidad media. La calidad del aire es de «ahora», no hay
+		// pronóstico por día en este pedido, así que no va en los días que no son hoy.
+		pressure: mean(hoursOf(weather, date, 'surface_pressure')),
+		gusts: daily.wind_gusts_10m_max?.[index] ?? maxOf(hoursOf(weather, date, 'wind_gusts_10m')),
+		uv: daily.uv_index_max?.[index] ?? maxOf(hoursOf(weather, date, 'uv_index')),
+		visibility: mean(hoursOf(weather, date, 'visibility')),
+		precipitation,
+		sunrise,
+		sunset,
+		aqi: null,
+		pm25: null,
 		units,
 	};
 }

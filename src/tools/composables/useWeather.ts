@@ -13,7 +13,7 @@ import {
 } from '@/services/weather.service';
 import { citySearchUrl } from '@/tools/city-search';
 import { createVisibilityListener } from '@/tools/composables/visibility-listener';
-import { forecastUrl } from '@/tools/forecast-url';
+import { airQualityUrl, forecastUrl } from '@/tools/forecast-url';
 import { type ChosenPlace, readChosenPlace, samePlace } from '@/tools/weather-place';
 import {
 	METRIC_UNITS,
@@ -172,6 +172,31 @@ async function fetchForecast(place: WeatherPlace, units: WeatherUnits) {
 }
 
 /**
+ * La calidad del aire de ahora (EAQI, PM2.5), o `null` si no se pudo traer
+ * (vasak-desktop#339).
+ *
+ * Es un pedido aparte, a otra API del mismo proveedor. Es secundario: si falla,
+ * el pronóstico se muestra igual sin estos mosaicos, así que nunca lanza —quien
+ * llama lo trae en paralelo con el pronóstico y, si volvió, lo pega al mismo
+ * objeto para que viaje por el cache compartido como todo lo demás.
+ */
+async function fetchAirQuality(place: WeatherPlace): Promise<unknown | null> {
+	try {
+		const response = await fetch(airQualityUrl(place), {
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+		});
+		if (!response.ok) {
+			console.warn('[clima] La calidad del aire contestó', response.status);
+			return null;
+		}
+		return await response.json();
+	} catch (error) {
+		console.warn('[clima] No se pudo obtener la calidad del aire:', error);
+		return null;
+	}
+}
+
+/**
  * Pide el pronóstico sólo si a esta ventana le toca. Si le toca a otra, lo que
  * traiga llega por el evento `weather-updated`.
  */
@@ -201,7 +226,15 @@ async function refresh() {
 		const chosenPlace = readChosenPlace(config);
 		lastPlace = chosenPlace;
 		const { place, chosen } = await resolvePlace(chosenPlace);
-		const forecast = await fetchForecast(place, units);
+		// El pronóstico y la calidad del aire van en paralelo: son dos API del
+		// mismo proveedor. El pronóstico manda —si falla, cae al `catch`—; la
+		// calidad del aire es secundaria y, si no vino, se sigue sin ella. Lo que
+		// vino se pega al mismo objeto para que viaje por el cache compartido.
+		const [forecast, airQuality] = await Promise.all([
+			fetchForecast(place, units),
+			fetchAirQuality(place),
+		]);
+		if (airQuality) forecast.air_quality = airQuality;
 
 		if (inputsChangedWhileLoading) {
 			// La unidad o la ciudad cambió mientras se pedía: este pronóstico salió

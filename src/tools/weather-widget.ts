@@ -7,6 +7,7 @@
  * comparte con el tablero de fecha.
  */
 import type { IsoDate, SegmentedOption } from '@vasakgroup/vue-libvasak';
+import type { DayWeather } from '@/tools/date-board';
 
 /** Dónde está una fecha en la lista del pronóstico, o −1. */
 export function dayIndex(days: readonly IsoDate[], date: IsoDate): number {
@@ -59,6 +60,8 @@ export function dayOptions(
 export interface WeatherLayout {
 	/** Los cuatro anillos entran cuando la celda tiene alto. */
 	showRings: boolean;
+	/** Los mosaicos de métricas extra, con un poco más de alto (vasak-desktop#339). */
+	showTiles: boolean;
 	/** Las tarjetas pasantes, con más alto todavía y más de un día. */
 	showStrip: boolean;
 	/** En celda angosta los anillos van de a dos; con ancho, los cuatro en fila. */
@@ -75,8 +78,92 @@ export function weatherLayout(
 ): WeatherLayout {
 	return {
 		showRings: height >= 260,
+		// Los mosaicos van en una fila que se desplaza de costado: cuesta poco
+		// alto, así que aparecen apenas por encima de los anillos y conviven con las
+		// tarjetas pasantes sin desbordar la celda.
+		showTiles: height >= 320 && width >= 180,
 		showStrip: !soloHoy && height >= 400 && dayCount > 1,
 		ringColumns: width >= 260 ? 4 : 2,
 		compactRow: height < 150,
 	};
+}
+
+/** Un mosaico de una métrica extra del clima, como lo dibuja el widget. */
+export interface WeatherTile {
+	key: string;
+	/** El nombre arriba, ya traducido: «UV», «Presión». */
+	label: string;
+	/** El valor: «6», «1013», «05:42». */
+	display: string;
+	/** La unidad, si la tiene: «hPa», «mm», «km». Sin unidad, nada. */
+	unit?: string;
+}
+
+/** Los textos de los mosaicos, ya traducidos. */
+export interface WeatherTileLabels {
+	uv: string;
+	aqi: string;
+	pm25: string;
+	precipitation: string;
+	gusts: string;
+	pressure: string;
+	visibility: string;
+	sunrise: string;
+	sunset: string;
+	/** La unidad de la visibilidad —kilómetros—, ya traducida. */
+	km: string;
+}
+
+const round = (value: number) => String(Math.round(value));
+const oneDecimal = (value: number) => value.toFixed(1);
+
+/**
+ * Los mosaicos de métricas extra de un día (vasak-desktop#339), ya formateados.
+ *
+ * Son los que no entran en los cuatro anillos: el amanecer y el atardecer, el
+ * índice UV, la calidad del aire (EAQI) y el PM2.5, la precipitación en mm, las
+ * ráfagas, la presión y la visibilidad. Se omite el que no tiene dato —un día que
+ * no es hoy no trae calidad del aire, un pronóstico viejo puede no traer alguna—,
+ * así la fila muestra sólo lo que hay. Los números se formatean acá, sin
+ * separador de miles, para que no dependan del idioma; las horas las formatea
+ * quien llama (dependen del reloj de 12 o 24 horas), y un formateo vacío quita el
+ * mosaico. La visibilidad llega en metros y se muestra en kilómetros.
+ */
+export function weatherTiles(
+	day: DayWeather | null,
+	labels: WeatherTileLabels,
+	formatTime: (iso: string) => string
+): WeatherTile[] {
+	if (!day) return [];
+
+	const tiles: WeatherTile[] = [];
+	const push = (key: string, label: string, display: string, unit?: string) => {
+		if (display !== '') tiles.push({ key, label, display, unit });
+	};
+
+	if (day.sunrise) push('sunrise', labels.sunrise, formatTime(day.sunrise));
+	if (day.sunset) push('sunset', labels.sunset, formatTime(day.sunset));
+	if (day.uv != null) push('uv', labels.uv, round(day.uv));
+	if (day.aqi != null) push('aqi', labels.aqi, round(day.aqi));
+	if (day.pm25 != null) push('pm25', labels.pm25, round(day.pm25), 'µg/m³');
+	if (day.precipitation != null)
+		push(
+			'precipitation',
+			labels.precipitation,
+			oneDecimal(day.precipitation),
+			day.units.precipitation ?? 'mm'
+		);
+	if (day.gusts != null) push('gusts', labels.gusts, round(day.gusts), day.units.wind);
+	if (day.pressure != null)
+		push('pressure', labels.pressure, round(day.pressure), day.units.pressure ?? 'hPa');
+	if (day.visibility != null)
+		push('visibility', labels.visibility, formatVisibility(day.visibility), labels.km);
+
+	return tiles;
+}
+
+/** La visibilidad, de metros a kilómetros: un decimal por debajo de diez, entero por encima. */
+function formatVisibility(meters: number): string {
+	const km = meters / 1000;
+	return km >= 10 ? round(km) : oneDecimal(km);
 }
