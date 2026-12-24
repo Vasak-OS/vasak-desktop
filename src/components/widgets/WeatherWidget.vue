@@ -19,6 +19,7 @@ import {
 	weatherIcon,
 	weatherRings,
 } from '@/tools/date-board';
+import { weatherDaylight, weatherScene } from '@/tools/weather-scene';
 import { canStep, dayOptions, stepDate, weatherLayout, weatherTiles } from '@/tools/weather-widget';
 
 /**
@@ -175,6 +176,26 @@ const tiles = computed(() =>
 	)
 );
 
+/**
+ * La escena del fondo dinámico (vasak-desktop#341): la condición del día y si es
+ * de día o de noche. El día y la noche salen del sol del lugar —el amanecer y el
+ * atardecer de #339, en la zona del lugar (#357)— para hoy, y de la cara del día
+ * (`day.isDay`, la que elige el icono) para el resto. El gradiente de cada escena
+ * vive en el `<style>` de abajo, derivado del esquema de VasakOS.
+ */
+const scene = computed(() => {
+	const current = day.value;
+	if (!current) return '';
+	const daylight = weatherDaylight({
+		isToday: current.date === today.value,
+		fallback: current.isDay,
+		now: weatherNow.value,
+		sunrise: current.sunrise,
+		sunset: current.sunset,
+	});
+	return weatherScene(current.code, daylight);
+});
+
 /** Hay con qué dibujar cuando el día del pronóstico está. */
 const listo = computed(() => day.value !== null);
 
@@ -224,10 +245,13 @@ const layout = computed(() =>
       />
     </div>
 
-    <!-- El clima del día, en una tarjeta como la del tablero de fecha. -->
+    <!-- El clima del día, en una tarjeta como la del tablero de fecha. El fondo
+         reacciona a la condición y a día/noche (vasak-desktop#341): el velo de
+         cada escena se apoya sobre la misma superficie, derivado del esquema. -->
     <div
       v-else
-      class="flex h-full min-h-0 flex-col gap-[3cqmin] rounded-corner-l border border-ui-line bg-ui-surface/70 p-[3cqmin]"
+      class="weather-card flex h-full min-h-0 flex-col gap-[3cqmin] rounded-corner-l border border-ui-line bg-ui-surface/70 p-[3cqmin]"
+      :class="`weather-card--${scene}`"
     >
       <!-- Qué día: con flechas para pasar a otro, salvo en la variante de hoy, y
            el botón para elegir la ciudad del clima. -->
@@ -359,3 +383,149 @@ const layout = computed(() =>
     <WeatherPlacePicker v-if="pickerOpen" @close="pickerOpen = false" />
   </div>
 </template>
+
+<style scoped>
+/* El fondo dinámico del clima (vasak-desktop#341).
+ *
+ * Cada condición, de día y de noche, es un velo que se apoya sobre la superficie
+ * de la tarjeta (`bg-ui-surface/70`, que queda detrás). Los velos NO llevan
+ * colores literales ni una paleta ajena: se derivan de las variables del esquema
+ * de VasakOS —las `--use-*` que escribe `tauri-plugin-config-manager`— con
+ * `color-mix`, el mismo recurso que el piso ondulado del tablero de fecha. Así el
+ * fondo acompaña el acento que eligió la persona y el modo claro u oscuro, y nunca
+ * se despega del esquema (decisión 8).
+ *
+ * El criterio de cada escena, con los roles del esquema:
+ * - despejado: el cálido del sistema (`status-warning`) con un resplandor arriba
+ *   de día; de noche, el segundo acento (`secondary`), tenue y hondo.
+ * - nubosidad y niebla: el gris del texto (`text-muted`/`text-main`), plano y de
+ *   bajo contraste —la niebla, el más plano de todos—.
+ * - lluvia: el segundo acento acumulado abajo, como el agua que cae, sobre un velo
+ *   neutro.
+ * - nieve: la superficie más clara del esquema (`ui-background`) desde arriba, para
+ *   un aire límpido.
+ * - tormenta: el gris más cargado con un destello cálido alto, el relámpago.
+ *
+ * Los velos se mantienen suaves (≤ ~22 %) para que el texto de la tarjeta siga
+ * leyéndose sobre cualquier esquema. */
+
+.weather-card {
+	background-repeat: no-repeat;
+}
+
+.weather-card--clear-day {
+	background-image: radial-gradient(
+			120% 80% at 82% -12%,
+			color-mix(in srgb, var(--use-status-warning) 22%, transparent),
+			transparent 60%
+		),
+		linear-gradient(
+			to bottom,
+			color-mix(in srgb, var(--use-status-warning) 8%, transparent),
+			transparent 55%
+		);
+}
+
+.weather-card--clear-night {
+	background-image: radial-gradient(
+			120% 80% at 82% -12%,
+			color-mix(in srgb, var(--use-secondary) 20%, transparent),
+			transparent 60%
+		),
+		linear-gradient(
+			to bottom,
+			color-mix(in srgb, var(--use-secondary) 11%, transparent),
+			transparent 60%
+		);
+}
+
+.weather-card--clouds-day {
+	background-image: linear-gradient(
+		to bottom,
+		color-mix(in srgb, var(--use-text-muted) 12%, transparent),
+		color-mix(in srgb, var(--use-text-muted) 5%, transparent)
+	);
+}
+
+.weather-card--clouds-night {
+	background-image: linear-gradient(
+		to bottom,
+		color-mix(in srgb, var(--use-text-main) 14%, transparent),
+		color-mix(in srgb, var(--use-text-muted) 6%, transparent)
+	);
+}
+
+.weather-card--fog-day {
+	background-image: linear-gradient(
+		to bottom,
+		color-mix(in srgb, var(--use-text-muted) 10%, transparent),
+		color-mix(in srgb, var(--use-text-muted) 10%, transparent)
+	);
+}
+
+.weather-card--fog-night {
+	background-image: linear-gradient(
+		to bottom,
+		color-mix(in srgb, var(--use-text-main) 12%, transparent),
+		color-mix(in srgb, var(--use-text-main) 12%, transparent)
+	);
+}
+
+.weather-card--rain-day {
+	background-image: linear-gradient(
+		to bottom,
+		color-mix(in srgb, var(--use-text-muted) 7%, transparent),
+		color-mix(in srgb, var(--use-secondary) 16%, transparent)
+	);
+}
+
+.weather-card--rain-night {
+	background-image: linear-gradient(
+		to bottom,
+		color-mix(in srgb, var(--use-text-main) 10%, transparent),
+		color-mix(in srgb, var(--use-secondary) 18%, transparent)
+	);
+}
+
+.weather-card--snow-day {
+	background-image: linear-gradient(
+		to bottom,
+		color-mix(in srgb, var(--use-ui-background) 42%, transparent),
+		color-mix(in srgb, var(--use-ui-background) 12%, transparent)
+	);
+}
+
+.weather-card--snow-night {
+	background-image: linear-gradient(
+		to bottom,
+		color-mix(in srgb, var(--use-ui-background) 30%, transparent),
+		color-mix(in srgb, var(--use-text-main) 8%, transparent)
+	);
+}
+
+.weather-card--storm-day {
+	background-image: radial-gradient(
+			90% 60% at 28% -6%,
+			color-mix(in srgb, var(--use-status-warning) 14%, transparent),
+			transparent 55%
+		),
+		linear-gradient(
+			to bottom,
+			color-mix(in srgb, var(--use-text-main) 16%, transparent),
+			color-mix(in srgb, var(--use-text-main) 9%, transparent)
+		);
+}
+
+.weather-card--storm-night {
+	background-image: radial-gradient(
+			90% 60% at 28% -6%,
+			color-mix(in srgb, var(--use-status-warning) 12%, transparent),
+			transparent 50%
+		),
+		linear-gradient(
+			to bottom,
+			color-mix(in srgb, var(--use-text-main) 20%, transparent),
+			color-mix(in srgb, var(--use-text-main) 12%, transparent)
+		);
+}
+</style>
