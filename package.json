@@ -1,7 +1,7 @@
 {
 	"name": "vasak-desktop",
 	"private": true,
-	"version": "1.96.1",
+	"version": "1.97.0",
 	"type": "module",
 	"engines": {
 		"bun": ">=1.2.21"
