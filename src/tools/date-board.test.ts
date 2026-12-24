@@ -13,7 +13,7 @@
 process.env.TZ = 'America/Argentina/Buenos_Aires';
 
 import { describe, expect, test } from 'bun:test';
-import { entriesOn, markedDates } from '@vasakgroup/vue-libvasak';
+import { entriesOn, markedDates, toIsoDate } from '@vasakgroup/vue-libvasak';
 import type { CalendarOccurrence } from '@/services/calendar.service';
 import {
 	ARC_HOURS,
@@ -22,6 +22,7 @@ import {
 	type ForecastData,
 	gridRange,
 	occurrenceKey,
+	placeNow,
 	relativeDayLabel,
 	ringFill,
 	toCalendarEntry,
@@ -266,6 +267,76 @@ describe('el clima de un día', () => {
 			rain: null,
 			feelsLike: null,
 		});
+	});
+});
+
+describe('«ahora» y «hoy» en la zona del lugar elegido (vasak-desktop#357)', () => {
+	// La máquina está en Buenos Aires (UTC−3). Este instante es el 22/03 12:30
+	// allá, pero ya el 23/03 00:30 en Tokio (+9 h).
+	const tokyoInstant = new Date('2026-03-22T15:30:00Z');
+	// Y éste es el 23/03 02:30 en Buenos Aires, pero todavía el 22/03 19:30 en Honolulu (−10 h).
+	const honoluluInstant = new Date('2026-03-23T05:30:00Z');
+	const tokyo = (): ForecastData => ({ ...forecast(), utc_offset_seconds: 32400 });
+	const honolulu = (): ForecastData => ({ ...forecast(), utc_offset_seconds: -36000 });
+
+	test('una ciudad adelantada cruza al día siguiente que marca la máquina', () => {
+		const placed = placeNow(tokyo(), tokyoInstant);
+
+		expect(toIsoDate(tokyoInstant)).toBe('2026-03-22');
+		expect(toIsoDate(placed)).toBe('2026-03-23');
+		expect([placed.getHours(), placed.getMinutes()]).toEqual([0, 30]);
+	});
+
+	test('una ciudad atrasada se queda en el día anterior al que marca la máquina', () => {
+		const placed = placeNow(honolulu(), honoluluInstant);
+
+		expect(toIsoDate(honoluluInstant)).toBe('2026-03-23');
+		expect(toIsoDate(placed)).toBe('2026-03-22');
+		expect([placed.getHours(), placed.getMinutes()]).toEqual([19, 30]);
+	});
+
+	test('sin desfase guardado devuelve el mismo instante, como antes', () => {
+		expect(placeNow(forecast(), tokyoInstant)).toBe(tokyoInstant);
+		expect(placeNow(null, tokyoInstant)).toBe(tokyoInstant);
+		expect(placeNow({ utc_offset_seconds: Number.NaN }, tokyoInstant)).toBe(tokyoInstant);
+	});
+
+	test('el arco resalta la hora en curso del lugar, no la de la máquina', () => {
+		const weather = tokyo();
+		const { hours, current } = upcomingHours(weather, placeNow(weather, tokyoInstant));
+
+		expect(current).toBe(0);
+		expect(new Date(hours[0]?.time ?? 0).getDate()).toBe(23);
+		expect(new Date(hours[0]?.time ?? 0).getHours()).toBe(0);
+	});
+
+	test('el arco de una ciudad atrasada también encuentra su hora', () => {
+		const weather = honolulu();
+		const { hours, current } = upcomingHours(weather, placeNow(weather, honoluluInstant));
+
+		expect(current).toBe(0);
+		expect(new Date(hours[0]?.time ?? 0).getDate()).toBe(22);
+		expect(new Date(hours[0]?.time ?? 0).getHours()).toBe(19);
+	});
+
+	test('hoy es el día de ahora del lugar, con la temperatura de current', () => {
+		const weather = tokyo();
+		const placed = placeNow(weather, tokyoInstant);
+		const today = dayWeather(weather, toIsoDate(placed), placed);
+
+		expect(today?.date).toBe('2026-03-23');
+		// La temperatura de ahora, no el resumen de máxima y mínima del día.
+		expect(today?.temperature).toBe(10.6);
+		expect(today?.max).toBe(15);
+	});
+
+	test('el día de la máquina, con el desfase del lugar, ya no es hoy', () => {
+		const weather = tokyo();
+		const placed = placeNow(weather, tokyoInstant);
+		const machineDay = dayWeather(weather, '2026-03-22', placed);
+
+		// El 22 es ayer en Tokio: su resumen (la máxima), no la temperatura de ahora.
+		expect(machineDay?.temperature).toBe(12);
 	});
 });
 
