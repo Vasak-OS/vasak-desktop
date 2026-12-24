@@ -314,19 +314,20 @@ mod tests {
             entrada(2, "dos", 200, false),
             entrada(1, "uno", 100, false),
         ]);
-        db.save(&ring, &HashSet::new()).unwrap();
+        db.save(&ring, &HashSet::new(), 0).unwrap();
         assert_eq!(db.load().unwrap().ring, ring);
     }
 
     #[test]
-    fn la_carga_ordena_de_mas_reciente_a_mas_viejo_aunque_se_guarde_desordenado() {
+    fn la_carga_devuelve_el_orden_guardado_aunque_no_siga_a_la_fecha() {
         let mut db = Db::open_in_memory().unwrap();
+        // El orden del anillo manda; las fechas van a contramano a propósito.
         let ring = anillo(vec![
-            entrada(1, "vieja", 100, false),
-            entrada(2, "nueva", 300, false),
-            entrada(3, "media", 200, false),
+            entrada(1, "primera", 100, false),
+            entrada(2, "segunda", 300, false),
+            entrada(3, "tercera", 200, false),
         ]);
-        db.save(&ring, &HashSet::new()).unwrap();
+        db.save(&ring, &HashSet::new(), 3).unwrap();
         let textos: Vec<String> = db
             .load()
             .unwrap()
@@ -334,31 +335,103 @@ mod tests {
             .into_iter()
             .map(|entry| entry.text)
             .collect();
-        assert_eq!(textos, ["nueva", "media", "vieja"]);
+        assert_eq!(textos, ["primera", "segunda", "tercera"]);
     }
 
     #[test]
-    fn a_igual_fecha_la_carga_desempata_por_id_descendente() {
+    fn a_igual_fecha_y_ids_desordenados_la_carga_conserva_el_orden_guardado() {
         let mut db = Db::open_in_memory().unwrap();
         let ring = anillo(vec![
             entrada(1, "a", 500, false),
             entrada(7, "b", 500, false),
             entrada(4, "c", 500, false),
         ]);
-        db.save(&ring, &HashSet::new()).unwrap();
+        db.save(&ring, &HashSet::new(), 7).unwrap();
         let ids: Vec<u64> = db.load().unwrap().ring.iter().map(|e| e.id).collect();
-        assert_eq!(ids, [7, 4, 1]);
+        assert_eq!(ids, [1, 7, 4]);
     }
 
     #[test]
-    fn next_id_es_el_id_mas_alto_guardado() {
+    fn next_id_vuelve_el_que_se_guardo_aunque_sea_mayor_que_los_ids_vivos() {
+        let mut db = Db::open_in_memory().unwrap();
+        let ring = anillo(vec![entrada(5, "z", 100, false)]);
+        // Se borró lo que tenía ids hasta 100: el contador no debe retroceder.
+        db.save(&ring, &HashSet::new(), 100).unwrap();
+        assert_eq!(db.load().unwrap().next_id, 100);
+    }
+
+    #[test]
+    fn sin_next_id_guardado_se_cae_al_id_mas_alto() {
         let mut db = Db::open_in_memory().unwrap();
         let ring = anillo(vec![
             entrada(9, "z", 100, false),
             entrada(2, "y", 900, false),
         ]);
-        db.save(&ring, &HashSet::new()).unwrap();
+        db.save(&ring, &HashSet::new(), 9).unwrap();
+        db.conn
+            .execute("DELETE FROM meta WHERE key = 'next_id'", [])
+            .unwrap();
         assert_eq!(db.load().unwrap().next_id, 9);
+    }
+
+    #[test]
+    fn reabrir_no_degrada_una_version_de_esquema_mas_nueva() {
+        let dir = DirTemporal::nuevo();
+        {
+            let db = Db::open(&dir.base()).unwrap();
+            db.conn
+                .execute(
+                    "UPDATE meta SET value = '99' WHERE key = 'schema_version'",
+                    [],
+                )
+                .unwrap();
+        }
+        let db = Db::open(&dir.base()).unwrap();
+        let version: String = db
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, "99");
+    }
+
+    #[test]
+    fn la_tumba_se_guarda_como_digest_y_el_texto_borrado_no_queda_en_el_archivo() {
+        let dir = DirTemporal::nuevo();
+        let secreto = "contrasena-borrada-XYZ";
+        let mut ring = VecDeque::new();
+        let mut hidden = HashSet::new();
+        let mut next_id = 0;
+        let vivo = Entry {
+            id: 1,
+            text: secreto.into(),
+            created: 1,
+            pinned: false,
+        };
+        ring.push_back(vivo);
+        next_id = next_id.max(1);
+        {
+            let mut db = Db::open(&dir.base()).unwrap();
+            db.save(&ring, &hidden, next_id).unwrap();
+            // Se borra a mano: sale del anillo y su digest entra a la tumba.
+            assert!(super::super::store::remove(&mut ring, &mut hidden, 1));
+            db.save(&ring, &hidden, next_id).unwrap();
+            let cargado = db.load().unwrap();
+            assert!(cargado
+                .hidden
+                .contains(&super::super::store::digest(secreto)));
+            assert!(!cargado.hidden.contains(secreto));
+        }
+        let crudo = std::fs::read(dir.base()).unwrap();
+        assert!(
+            !crudo
+                .windows(secreto.len())
+                .any(|ventana| ventana == secreto.as_bytes()),
+            "el texto borrado quedó en claro en el archivo"
+        );
     }
 
     #[test]
@@ -368,7 +441,7 @@ mod tests {
             entrada(2, "suelta", 200, false),
             entrada(1, "fija", 100, true),
         ]);
-        db.save(&ring, &HashSet::new()).unwrap();
+        db.save(&ring, &HashSet::new(), 0).unwrap();
         let cargado = db.load().unwrap().ring;
         assert!(cargado.iter().find(|e| e.text == "fija").unwrap().pinned);
         assert!(!cargado.iter().find(|e| e.text == "suelta").unwrap().pinned);
@@ -378,7 +451,7 @@ mod tests {
     fn la_tumba_de_borrados_sobrevive_a_la_recarga() {
         let mut db = Db::open_in_memory().unwrap();
         let hidden: HashSet<String> = ["borrado".to_string(), "otro".to_string()].into();
-        db.save(&VecDeque::new(), &hidden).unwrap();
+        db.save(&VecDeque::new(), &hidden, 0).unwrap();
         assert_eq!(db.load().unwrap().hidden, hidden);
     }
 
@@ -386,9 +459,9 @@ mod tests {
     fn guardar_vacio_limpia_historial_y_tumba() {
         let mut db = Db::open_in_memory().unwrap();
         let hidden: HashSet<String> = ["x".to_string()].into();
-        db.save(&anillo(vec![entrada(1, "a", 1, false)]), &hidden)
+        db.save(&anillo(vec![entrada(1, "a", 1, false)]), &hidden, 1)
             .unwrap();
-        db.save(&VecDeque::new(), &HashSet::new()).unwrap();
+        db.save(&VecDeque::new(), &HashSet::new(), 0).unwrap();
         assert_eq!(db.load().unwrap(), Loaded::default());
     }
 
@@ -399,10 +472,11 @@ mod tests {
         db.save(
             &anillo(vec![entrada(1, "primero", 100, false)]),
             &hidden_viejo,
+            1,
         )
         .unwrap();
         let ring = anillo(vec![entrada(2, "segundo", 200, false)]);
-        db.save(&ring, &HashSet::new()).unwrap();
+        db.save(&ring, &HashSet::new(), 2).unwrap();
         let cargado = db.load().unwrap();
         assert_eq!(cargado.ring, ring);
         assert!(cargado.hidden.is_empty());
@@ -418,7 +492,7 @@ mod tests {
         let hidden: HashSet<String> = ["tumba".to_string()].into();
         {
             let mut db = Db::open(&dir.base()).unwrap();
-            db.save(&ring, &hidden).unwrap();
+            db.save(&ring, &hidden, 2).unwrap();
         }
         let db = Db::open(&dir.base()).unwrap();
         let cargado = db.load().unwrap();

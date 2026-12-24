@@ -808,8 +808,8 @@ mod tests {
         assert!(remove(&mut ring, &mut hidden, uno));
         assert_eq!(ring.len(), 1);
         assert_eq!(ring[0].text, "dos");
-        assert!(hidden.contains("uno"));
-        assert!(!hidden.contains("dos"));
+        assert!(hidden.contains(&digest("uno")));
+        assert!(!hidden.contains(&digest("dos")));
     }
 
     #[test]
@@ -835,7 +835,7 @@ mod tests {
 
         assert!(remove(&mut ring, &mut hidden, fijada));
         assert!(ring.is_empty());
-        assert!(hidden.contains("fijada"));
+        assert!(hidden.contains(&digest("fijada")));
     }
 
     #[test]
@@ -855,7 +855,7 @@ mod tests {
     fn admitir_guarda_lo_que_no_esta_enterrado() {
         let mut ring = VecDeque::new();
         let mut hidden = HashSet::new();
-        hidden.insert("enterrado".to_string());
+        hidden.insert(digest("enterrado"));
         let mut id = 0;
 
         assert!(admit(&mut ring, &hidden, "vivo".into(), 25, &mut id, 7));

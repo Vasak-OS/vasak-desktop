@@ -125,10 +125,14 @@ mod tests {
         RetentionPolicy { cap, max_age_days }
     }
 
+    fn leer(contenido: &str) -> Settings {
+        settings_from_config(contenido).expect("el JSON es válido")
+    }
+
     #[test]
-    fn sin_configurar_nada_el_historial_es_efimero() {
-        for contenido in ["", "{}", "{\"otra\": 1}", "no es json", "[]"] {
-            let ajustes = settings_from_config(contenido);
+    fn sin_la_seccion_el_historial_es_efimero() {
+        for contenido in ["{}", "{\"otra\": 1}", "[]"] {
+            let ajustes = leer(contenido);
             assert!(!ajustes.persist, "{contenido:?} prendió la persistencia");
             assert_eq!(ajustes, Settings::default());
         }
@@ -136,8 +140,17 @@ mod tests {
     }
 
     #[test]
+    fn un_json_que_no_parsea_devuelve_none_y_no_un_apagado() {
+        // Un archivo a medias (el gestor lo está reescribiendo) no debe leerse
+        // como «apagá la persistencia»: eso borraría la base.
+        for contenido in ["", "no es json", r#"{"clipboard": {"persist": true"#] {
+            assert_eq!(settings_from_config(contenido), None, "{contenido:?}");
+        }
+    }
+
+    #[test]
     fn persist_true_enciende_la_persistencia() {
-        let ajustes = settings_from_config(r#"{"clipboard": {"persist": true}}"#);
+        let ajustes = leer(r#"{"clipboard": {"persist": true}}"#);
         assert!(ajustes.persist);
         // Lo no dicho conserva el default.
         assert_eq!(ajustes.retention, policy(25, 30));
@@ -150,43 +163,39 @@ mod tests {
             r#"{"clipboard": {"persist": 1}}"#,
             r#"{"clipboard": {"persist": null}}"#,
         ] {
-            assert!(!settings_from_config(contenido).persist, "{contenido}");
+            assert!(!leer(contenido).persist, "{contenido}");
         }
     }
 
     #[test]
     fn lee_la_retencion_por_cantidad_y_por_dias() {
-        let ajustes = settings_from_config(
-            r#"{"clipboard": {"persist": true, "retentionCount": 100, "retentionDays": 7}}"#,
-        );
+        let ajustes =
+            leer(r#"{"clipboard": {"persist": true, "retentionCount": 100, "retentionDays": 7}}"#);
         assert_eq!(ajustes.retention, policy(100, 7));
     }
 
     #[test]
     fn la_cantidad_se_acota_a_uno_como_minimo() {
-        let ajustes = settings_from_config(r#"{"clipboard": {"retentionCount": 0}}"#);
+        let ajustes = leer(r#"{"clipboard": {"retentionCount": 0}}"#);
         assert_eq!(ajustes.retention.cap, 1);
     }
 
     #[test]
+    fn una_cantidad_enorme_se_acota_al_maximo() {
+        let ajustes = leer(r#"{"clipboard": {"retentionCount": 99999999999}}"#);
+        assert_eq!(ajustes.retention.cap, MAX_RETENTION_COUNT);
+        assert_eq!(MAX_RETENTION_COUNT, 10_000);
+    }
+
+    #[test]
     fn cero_dias_significa_sin_limite_de_tiempo() {
-        let ajustes = settings_from_config(r#"{"clipboard": {"retentionDays": 0}}"#);
+        let ajustes = leer(r#"{"clipboard": {"retentionDays": 0}}"#);
         assert_eq!(ajustes.retention.max_age_days, 0);
     }
 
     #[test]
     fn valores_de_retencion_invalidos_caen_al_default() {
-        let ajustes = settings_from_config(
-            r#"{"clipboard": {"retentionCount": -3, "retentionDays": "mucho"}}"#,
-        );
+        let ajustes = leer(r#"{"clipboard": {"retentionCount": -3, "retentionDays": "mucho"}}"#);
         assert_eq!(ajustes.retention, policy(25, 30));
-    }
-
-    #[test]
-    fn el_json_roto_no_prende_la_persistencia() {
-        assert_eq!(
-            settings_from_config(r#"{"clipboard": {"persist": true"#),
-            Settings::default()
-        );
     }
 }

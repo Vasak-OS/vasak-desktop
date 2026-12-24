@@ -500,7 +500,8 @@ mod persistence_tests {
 
         let cargado = esc.disco();
         assert!(!cargado.ring.iter().any(|e| e.text == "borrar"));
-        assert!(cargado.hidden.contains("borrar"));
+        assert!(cargado.hidden.contains(&store::digest("borrar")));
+        assert!(!cargado.hidden.contains("borrar"));
 
         // Un arranque nuevo: se siembra del disco y la fuente reofrece el texto.
         store::disable_persistence();
@@ -582,6 +583,71 @@ mod persistence_tests {
     }
 
     #[test]
+    fn set_policy_con_la_misma_politica_no_reescribe_la_base() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        let policy = store::RetentionPolicy {
+            cap: 5,
+            max_age_days: 0,
+        };
+        encender(&esc, policy);
+        store::remember("a".into());
+        // Una fila plantada desde afuera: cualquier volcado completo la borraría.
+        let otra = rusqlite::Connection::open(esc.archivo()).unwrap();
+        otra.execute(
+            "INSERT INTO history (id, text, created, pinned, position) \
+             VALUES (999, 'plantada', 1, 0, 50)",
+            [],
+        )
+        .unwrap();
+        let plantadas = || -> i64 {
+            otra.query_row("SELECT COUNT(*) FROM history WHERE id = 999", [], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        };
+
+        store::set_policy(policy);
+        assert_eq!(plantadas(), 1, "la misma política reescribió la base");
+
+        // Una política distinta que no poda nada tampoco necesita volcar.
+        store::set_policy(store::RetentionPolicy {
+            cap: 6,
+            max_age_days: 0,
+        });
+        assert_eq!(
+            plantadas(),
+            1,
+            "una política que no poda reescribió la base"
+        );
+
+        // Una que sí poda vuelca: ahí la fila plantada desaparece.
+        store::set_policy(store::RetentionPolicy {
+            cap: 1,
+            max_age_days: 1,
+        });
+        store::remember("b".into());
+        assert_eq!(plantadas(), 0);
+    }
+
+    #[test]
+    fn un_texto_borrado_no_queda_en_claro_en_el_archivo() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        store::remember("clave-borrada-QWERTY".into());
+        let id = store::snapshot()[0].id;
+        assert!(store::forget(id));
+        let crudo = std::fs::read(esc.archivo()).unwrap();
+        let aguja = b"clave-borrada-QWERTY";
+        assert!(!crudo.windows(aguja.len()).any(|v| v == aguja));
+        assert!(esc
+            .disco()
+            .hidden
+            .contains(&store::digest("clave-borrada-QWERTY")));
+    }
+
+    #[test]
     fn cambiar_la_retencion_sin_persistencia_no_hace_nada() {
         let _serie = en_serie();
         let _esc = Escenario::nuevo();
@@ -601,7 +667,11 @@ mod persistence_tests {
         encender(&esc, store::RetentionPolicy::default());
         store::remember("a".into());
         store::clear();
-        assert_eq!(esc.disco(), persist::Loaded::default());
+        let disco = esc.disco();
+        assert!(disco.ring.is_empty());
+        assert!(disco.hidden.is_empty());
+        // El contador de ids no retrocede: lo viejo no puede reciclar un id.
+        assert!(disco.next_id >= 1);
     }
 
     #[test]
