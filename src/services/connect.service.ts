@@ -95,13 +95,19 @@ export const requestConnectPairing = (deviceId: string): Promise<boolean> =>
 	invoke<boolean>('connect_request_pairing', { deviceId });
 
 /**
- * Confirms or rejects the pending pairing request, clearing it either way.
+ * Confirms or rejects the pending pairing request. `verification` is the code of
+ * the request being answered: the backend retires only that one, so a newer
+ * request that arrived from the same device during the call is kept.
  *
  * Rejects on failure, unlike the listing calls: a trust decision that silently
  * does nothing is the worst outcome.
  */
-export const confirmConnectPairing = (deviceId: string, accept: boolean): Promise<boolean> =>
-	invoke<boolean>('connect_confirm_pairing', { deviceId, accept });
+export const confirmConnectPairing = (
+	deviceId: string,
+	verification: string,
+	accept: boolean
+): Promise<boolean> =>
+	invoke<boolean>('connect_confirm_pairing', { deviceId, verification, accept });
 
 /**
  * The pairing request waiting to be confirmed, or `null`.

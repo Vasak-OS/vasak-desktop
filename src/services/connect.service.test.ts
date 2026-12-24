@@ -74,21 +74,27 @@ describe('servicio de emparejamiento de connect', () => {
 		expect(await requestConnectPairing('desconocido')).toBe(false);
 	});
 
-	test('confirmConnectPairing manda deviceId y accept al aceptar', async () => {
+	test('confirmConnectPairing manda deviceId, verification y accept al aceptar', async () => {
 		reply = true;
 
-		expect(await confirmConnectPairing('abc', true)).toBe(true);
+		expect(await confirmConnectPairing('abc', '123456', true)).toBe(true);
 		expect(calls).toEqual([
-			{ cmd: 'connect_confirm_pairing', args: { deviceId: 'abc', accept: true } },
+			{
+				cmd: 'connect_confirm_pairing',
+				args: { deviceId: 'abc', verification: '123456', accept: true },
+			},
 		]);
 	});
 
 	test('confirmConnectPairing manda accept en false al rechazar', async () => {
 		reply = true;
 
-		await confirmConnectPairing('abc', false);
+		await confirmConnectPairing('abc', '123456', false);
 		expect(calls).toEqual([
-			{ cmd: 'connect_confirm_pairing', args: { deviceId: 'abc', accept: false } },
+			{
+				cmd: 'connect_confirm_pairing',
+				args: { deviceId: 'abc', verification: '123456', accept: false },
+			},
 		]);
 	});
 

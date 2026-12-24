@@ -147,7 +147,7 @@ describe('el menú de Connect con un pedido de vinculación', () => {
 		await answer(view, 'pairingConfirm');
 		await until(() => !view.text().includes('482 915'));
 
-		expect(pairingState.confirmed).toEqual([{ deviceId: 'dev-1', accept: true }]);
+		expect(pairingState.confirmed).toEqual([{ deviceId: 'dev-1', verification: '482 915', accept: true }]);
 		expect(prompt(view).exists()).toBe(false);
 		view.unmount();
 	});
@@ -160,7 +160,7 @@ describe('el menú de Connect con un pedido de vinculación', () => {
 		await answer(view, 'pairingReject');
 		await until(() => !view.text().includes('482 915'));
 
-		expect(pairingState.confirmed).toEqual([{ deviceId: 'dev-1', accept: false }]);
+		expect(pairingState.confirmed).toEqual([{ deviceId: 'dev-1', verification: '482 915', accept: false }]);
 		expect(prompt(view).exists()).toBe(false);
 		view.unmount();
 	});
@@ -180,7 +180,7 @@ describe('el menú de Connect con un pedido de vinculación', () => {
 		pairingState.confirmError = null;
 		await answer(view, 'pairingConfirm');
 		await until(() => !view.text().includes('482 915'));
-		expect(pairingState.confirmed).toEqual([{ deviceId: 'dev-1', accept: true }]);
+		expect(pairingState.confirmed).toEqual([{ deviceId: 'dev-1', verification: '482 915', accept: true }]);
 		expect(view.text()).not.toContain('pairingError');
 		view.unmount();
 	});
@@ -203,6 +203,50 @@ describe('el menú de Connect con un pedido de vinculación', () => {
 		release();
 		await until(() => !view.text().includes('482 915'));
 		expect(pairingState.confirmCalls).toBe(1);
+		view.unmount();
+	});
+
+	test('un pedido nuevo que llega con la confirmación en vuelo no se borra al resolverla', async () => {
+		pairingState.pending = request;
+		let release: () => void = () => {};
+		pairingState.confirmGate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const view = mount(Menu, { attachTo: document.body });
+		await until(() => view.text().includes('482 915'));
+
+		await answer(view, 'pairingConfirm');
+		expect(pairingState.confirmCalls).toBe(1);
+
+		// Mientras la confirmación de A está en vuelo llega el pedido B.
+		emit('connect-pairing-requested', { device_id: 'dev-2', name: 'Galaxy de Beto', verification: '731 064' });
+		await until(() => view.text().includes('731 064'));
+
+		release();
+		await until(() => pairingState.confirmed.length === 1);
+		await settle();
+
+		expect(pairingState.confirmed).toEqual([{ deviceId: 'dev-1', verification: '482 915', accept: true }]);
+		expect(view.text()).toContain('Galaxy de Beto');
+		expect(view.text()).toContain('731 064');
+		expect(prompt(view).exists()).toBe(true);
+		view.unmount();
+	});
+
+	test('sin un pedido nuevo en medio, confirmar con éxito baja el aviso igual', async () => {
+		pairingState.pending = request;
+		let release: () => void = () => {};
+		pairingState.confirmGate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const view = mount(Menu, { attachTo: document.body });
+		await until(() => view.text().includes('482 915'));
+
+		await answer(view, 'pairingConfirm');
+		release();
+		await until(() => !view.text().includes('482 915'));
+
+		expect(prompt(view).exists()).toBe(false);
 		view.unmount();
 	});
 

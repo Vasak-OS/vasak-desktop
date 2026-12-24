@@ -140,8 +140,10 @@ const resolvePairing = async (accept: boolean) => {
 	submitting.value = true;
 	pairingError.value = '';
 	try {
-		await confirmConnectPairing(request.device_id, accept);
-		pairing.value = null;
+		await confirmConnectPairing(request.device_id, request.verification, accept);
+		// Sólo se baja el prompt si sigue siendo el mismo pedido: si durante la
+		// llamada llegó uno nuevo, se deja a la vista en vez de pisarlo.
+		if (pairing.value === request) pairing.value = null;
 	} catch (error) {
 		logError('No se pudo responder al pedido de vinculación:', error);
 		pairingError.value = t('views.connect.pairingError');

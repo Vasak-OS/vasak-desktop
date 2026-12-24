@@ -25,7 +25,7 @@ export const ConnectPairingPrompt = defineComponent({
 /** Lo que contesta `pendingConnectPairing` y lo que se le pidió a `confirmConnectPairing`. */
 export const pairingState = {
 	pending: null as { device_id: string; name: string; verification: string } | null,
-	confirmed: [] as Array<{ deviceId: string; accept: boolean }>,
+	confirmed: [] as Array<{ deviceId: string; verification: string; accept: boolean }>,
 	/** Cuántas veces la vista le preguntó al servicio por el pedido pendiente. */
 	pendingCalls: 0,
 	/** Si es una promesa, `pendingConnectPairing` espera a que se resuelva (el arranque queda a medias). */
@@ -48,11 +48,11 @@ export const pendingConnectPairing = async () => {
 	if (pairingState.pendingGate) await pairingState.pendingGate;
 	return pairingState.pending;
 };
-export const confirmConnectPairing = async (deviceId: string, accept: boolean) => {
+export const confirmConnectPairing = async (deviceId: string, verification: string, accept: boolean) => {
 	pairingState.confirmCalls++;
 	if (pairingState.confirmGate) await pairingState.confirmGate;
 	if (pairingState.confirmError) throw pairingState.confirmError;
-	pairingState.confirmed.push({ deviceId, accept });
+	pairingState.confirmed.push({ deviceId, verification, accept });
 	return true;
 };
 
