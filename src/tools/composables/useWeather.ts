@@ -178,9 +178,11 @@ async function fetchForecast(place: WeatherPlace, units: WeatherUnits) {
  * Es un pedido aparte, a otra API del mismo proveedor. Es secundario: si falla,
  * el pronóstico se muestra igual sin estos mosaicos, así que nunca lanza —quien
  * llama lo trae en paralelo con el pronóstico y, si volvió, lo pega al mismo
- * objeto para que viaje por el cache compartido como todo lo demás.
+ * objeto para que viaje por el cache compartido como todo lo demás. Devuelve
+ * `unknown` —que ya incluye `null`— y no `unknown | null`, que colapsaría en lo
+ * mismo: quien llama sólo mira si vino algo.
  */
-async function fetchAirQuality(place: WeatherPlace): Promise<unknown | null> {
+async function fetchAirQuality(place: WeatherPlace): Promise<unknown> {
 	try {
 		const response = await fetch(airQualityUrl(place), {
 			signal: AbortSignal.timeout(REQUEST_TIMEOUT),
