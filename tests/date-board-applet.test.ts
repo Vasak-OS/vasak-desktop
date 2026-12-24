@@ -56,6 +56,16 @@ describe('el tablero de fecha', () => {
 		expect(VIEW).toContain('entriesOn(');
 	});
 
+	test('el clima resalta ahora y hoy en la zona del lugar; el calendario sigue con la máquina (#357)', () => {
+		expect(VIEW).toContain('placeNow(forecast.value, now.value)');
+		expect(VIEW).toContain('wallDate(weatherNow.value)');
+		// El calendario, los eventos y el reloj grande siguen con la máquina.
+		expect(VIEW).toContain(':today="today"');
+		expect(VIEW).toContain(':now="now"');
+		expect(VIEW).toMatch(/upcomingHours\([^)]*weatherNow\.value/);
+		expect(VIEW).toMatch(/dayWeather\([^)]*weatherNow\.value/);
+	});
+
 	test('los eventos salen sólo del almacén local de vasak-accounts', () => {
 		expect(VIEW).toContain("from '@/services/calendar.service'");
 		expect(VIEW).toContain('calendarOccurrences(');

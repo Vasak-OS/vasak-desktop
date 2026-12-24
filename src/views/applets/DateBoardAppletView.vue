@@ -39,9 +39,11 @@ import {
 	type ForecastData,
 	gridRange,
 	occurrenceKey,
+	placeNow,
 	relativeDayLabel,
 	toCalendarEntry,
 	upcomingHours,
+	wallDate,
 	weatherIcon,
 	weatherRings,
 } from '@/tools/date-board';
@@ -87,7 +89,6 @@ const now = ref(new Date());
 const today = computed<IsoDate>(() => toIsoDate(now.value));
 /** El día elegido. `null` es el de al abrir: el clima de hoy y los eventos de mañana. */
 const selected = ref<IsoDate | null>(null);
-const weatherDay = computed<IsoDate>(() => selected.value ?? today.value);
 const eventsDay = computed<IsoDate>(() => selected.value ?? addDays(today.value, 1));
 const visibleMonth = ref<IsoMonth>(monthOf(today.value));
 const weekStart = weekStartOf();
@@ -128,6 +129,15 @@ const weekday = (date: IsoDate) =>
 const { weather, failed: weatherFailed, loading: weatherLoading } = useWeather();
 const forecast = computed(() => weather.value as ForecastData | null);
 
+// «Ahora» y «hoy» del clima van en la zona horaria del lugar del pronóstico, no
+// en la del reloj de la máquina: así el arco y el clima de «hoy» se resaltan bien
+// con una ciudad lejana (vasak-desktop#357). El calendario, los eventos y el
+// reloj grande siguen con la hora local —son del usuario, no del lugar elegido—.
+const weatherNow = computed(() => placeNow(forecast.value, now.value));
+const weatherToday = computed<IsoDate>(() => wallDate(weatherNow.value));
+/** El día del clima; `null` es «hoy» en la zona del lugar. */
+const weatherDay = computed<IsoDate>(() => selected.value ?? weatherToday.value);
+
 const describe = (code: number | null | undefined) => {
 	if (code === null || code === undefined) return '';
 	const key = `views.dateBoard.conditions.${code}`;
@@ -135,9 +145,9 @@ const describe = (code: number | null | undefined) => {
 	return text === key ? '' : text;
 };
 
-const arc = computed(() => upcomingHours(forecast.value, now.value, describe));
+const arc = computed(() => upcomingHours(forecast.value, weatherNow.value, describe));
 const day = computed<DayWeather | null>(() =>
-	dayWeather(forecast.value, weatherDay.value, now.value)
+	dayWeather(forecast.value, weatherDay.value, weatherNow.value)
 );
 
 const degrees = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
