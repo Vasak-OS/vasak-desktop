@@ -93,6 +93,41 @@ pub struct ConnectRunningApp {
     pub pid: u32,
 }
 
+/// A channel peer the service can see now: discovered by mDNS, connected, or
+/// paired. Mirrors one row of `ListPeers`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct ConnectPeer {
+    pub device_id: String,
+    pub name: String,
+    /// `phone`, `desktop`, … — the peer's own category.
+    pub kind: String,
+    pub fingerprint: String,
+    pub paired: bool,
+    pub connected: bool,
+}
+
+/// A pairing request waiting for the person to confirm.
+///
+/// `verification` is the short code both screens show; the person pairs only
+/// when it matches the one on the phone.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct ConnectPairingRequest {
+    pub device_id: String,
+    pub name: String,
+    pub verification: String,
+}
+
+/// The pairing request waiting to be confirmed, if any.
+///
+/// The verification code arrives **only** in the `PairingRequested` signal — the
+/// service has no method that hands it back — so it is held here until the
+/// connect window opens and asks for it with [`connect_pending_pairing`].
+/// Without this buffer a request a phone made while the window was closed would
+/// be lost: the window is created *after* the signal fires, and its listener
+/// attaches later still.
+#[derive(Default)]
+pub struct PendingPairing(pub std::sync::Mutex<Option<ConnectPairingRequest>>);
+
 /// Borrows the shared session connection.
 ///
 /// Returns `None` rather than an error when the bus is unavailable: every
@@ -226,6 +261,174 @@ pub async fn connect_webcam_state(app: AppHandle) -> Result<ConnectWebcamState, 
     call::<(), ConnectWebcamState>(&app, "WebcamState", &()).await
 }
 
+/// The channel peers the service sees now.
+///
+/// Empty on no service or no peers, like the device list — to the panel they
+/// are the same nothing.
+#[tauri::command]
+pub async fn connect_list_peers(app: AppHandle) -> Vec<ConnectPeer> {
+    let rows: Vec<(String, String, String, String, bool, bool)> =
+        call(&app, "ListPeers", &()).await.unwrap_or_default();
+    rows.into_iter()
+        .map(
+            |(device_id, name, kind, fingerprint, paired, connected)| ConnectPeer {
+                device_id,
+                name,
+                kind,
+                fingerprint,
+                paired,
+                connected,
+            },
+        )
+        .collect()
+}
+
+/// Asks to pair with a discovered peer. Both screens then show the same code.
+/// `false` means the peer's address was not known to try it.
+#[tauri::command]
+pub async fn connect_request_pairing(app: AppHandle, device_id: String) -> bool {
+    call::<_, bool>(&app, "RequestPairing", &(device_id,))
+        .await
+        .unwrap_or(false)
+}
+
+/// Confirms or rejects the pending pairing request, clearing it only once the
+/// daemon has acknowledged the decision, and only the request that was answered.
+///
+/// The error is passed through, unlike the listing commands: this runs because
+/// the person pressed a button on a trust decision, and a confirmation that
+/// silently does nothing is the worst outcome of the three. On a failed call the
+/// buffered code is kept, so the window can show the error and let the person
+/// retry instead of losing the only copy of the code. `verification` pins the
+/// request being answered: a newer request from the same device carries a new
+/// code, so comparing it too keeps that newer one instead of dropping it.
+#[tauri::command]
+pub async fn connect_confirm_pairing(
+    app: AppHandle,
+    device_id: String,
+    verification: String,
+    accept: bool,
+) -> Result<bool, String> {
+    let result = call::<_, bool>(&app, "ConfirmPairing", &(device_id.clone(), accept)).await;
+    if result.is_ok() {
+        if let Some(state) = app.try_state::<PendingPairing>() {
+            if let Ok(mut pending) = state.0.lock() {
+                if pending
+                    .as_ref()
+                    .is_some_and(|p| p.device_id == device_id && p.verification == verification)
+                {
+                    *pending = None;
+                }
+            }
+        }
+    }
+    result
+}
+
+/// The pairing request waiting to be confirmed, if any. The connect window asks
+/// for it on open, because that window is created after the signal that carries
+/// the code. See [`PendingPairing`].
+#[tauri::command]
+pub fn connect_pending_pairing(app: AppHandle) -> Option<ConnectPairingRequest> {
+    let state = app.try_state::<PendingPairing>()?;
+    let pending = state.0.lock().ok()?;
+    pending.clone()
+}
+
+/// Shows the connect menu window, creating it if needed, without hiding it when
+/// it is already open — unlike `toggle_connect_menu`, because a pairing request
+/// must never hide a window the person is already reading.
+fn show_connect_menu(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("connect") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    } else {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if crate::windows_apps::create_connect_window(app.clone())
+                .await
+                .is_ok()
+            {
+                if let Some(window) = app.get_webview_window("connect") {
+                    crate::commands::webkit::tune_window(&window);
+                }
+            }
+        });
+    }
+}
+
+/// Despacha una señal del servicio a su evento de Tauri. Vive aparte de
+/// `watch_signals` para que el bucle de escucha quede plano: con todos estos
+/// `match` anidados adentro, la complejidad cognitiva pasaba el límite de Sonar.
+fn dispatch_connect_signal(app: &AppHandle, member: &str, message: &zbus::Message) {
+    // The payload is passed straight through as JSON so the panel can
+    // update a single device instead of re-listing everything.
+    match member {
+        "DeviceAdded" | "DeviceChanged" => {
+            if let Ok(device) = message.body().deserialize::<ConnectDevice>() {
+                let event = if member == "DeviceAdded" {
+                    "connect-device-added"
+                } else {
+                    "connect-device-changed"
+                };
+                let _ = app.emit(event, device);
+            }
+        }
+        "DeviceRemoved" => {
+            if let Ok(serial) = message.body().deserialize::<String>() {
+                let _ = app.emit("connect-device-removed", serial);
+            }
+        }
+        "AppClosed" => {
+            if let Ok((serial, package)) = message.body().deserialize::<(String, String)>() {
+                let _ = app.emit("connect-app-closed", (serial, package));
+            }
+        }
+        // The stream can stop without anybody asking: the phone locks,
+        // or one of its own apps takes the camera. A switch left
+        // showing "on" after that is worse than no switch, because the
+        // person believes there is a camera feeding the call.
+        "WebcamChanged" => {
+            if let Ok(state) = message.body().deserialize::<ConnectWebcamState>() {
+                let _ = app.emit("connect-webcam-changed", state);
+            }
+        }
+        // El conjunto de pares cambió; la ventana de connect lo repinta
+        // con `ListPeers`.
+        "PeersChanged" => {
+            let _ = app.emit("connect-peers-changed", ());
+        }
+        // El código de verificación llega sólo acá: se guarda para que la
+        // ventana de connect lo pida al abrir, se abre esa ventana, y se
+        // emite para la que ya estuviera abierta.
+        "PairingRequested" => handle_pairing_requested(app, message),
+        _ => {}
+    }
+}
+
+/// Procesa `PairingRequested`: guarda el código de verificación para la ventana
+/// que todavía no abrió, abre el menú de connect, y emite el evento para la que
+/// ya estuviera abierta. Separada por su anidamiento de `if let`.
+fn handle_pairing_requested(app: &AppHandle, message: &zbus::Message) {
+    let Ok((device_id, name, verification)) =
+        message.body().deserialize::<(String, String, String)>()
+    else {
+        return;
+    };
+    let request = ConnectPairingRequest {
+        device_id,
+        name,
+        verification,
+    };
+    if let Some(state) = app.try_state::<PendingPairing>() {
+        if let Ok(mut pending) = state.0.lock() {
+            *pending = Some(request.clone());
+        }
+    }
+    show_connect_menu(app);
+    let _ = app.emit("connect-pairing-requested", request);
+}
+
 /// Forwards the service's signals to the panel as Tauri events.
 ///
 /// Without this the panel would have to poll to notice a phone, which is the
@@ -264,41 +467,7 @@ pub async fn watch_signals(app: AppHandle) -> Result<(), Box<dyn std::error::Err
                 continue;
             };
 
-            // The payload is passed straight through as JSON so the panel can
-            // update a single device instead of re-listing everything.
-            match member.as_str() {
-                "DeviceAdded" | "DeviceChanged" => {
-                    if let Ok(device) = message.body().deserialize::<ConnectDevice>() {
-                        let event = if member == "DeviceAdded" {
-                            "connect-device-added"
-                        } else {
-                            "connect-device-changed"
-                        };
-                        let _ = app.emit(event, device);
-                    }
-                }
-                "DeviceRemoved" => {
-                    if let Ok(serial) = message.body().deserialize::<String>() {
-                        let _ = app.emit("connect-device-removed", serial);
-                    }
-                }
-                "AppClosed" => {
-                    if let Ok((serial, package)) = message.body().deserialize::<(String, String)>()
-                    {
-                        let _ = app.emit("connect-app-closed", (serial, package));
-                    }
-                }
-                // The stream can stop without anybody asking: the phone locks,
-                // or one of its own apps takes the camera. A switch left
-                // showing "on" after that is worse than no switch, because the
-                // person believes there is a camera feeding the call.
-                "WebcamChanged" => {
-                    if let Ok(state) = message.body().deserialize::<ConnectWebcamState>() {
-                        let _ = app.emit("connect-webcam-changed", state);
-                    }
-                }
-                _ => {}
-            }
+            dispatch_connect_signal(&app, &member, &message);
         }
         logger::log_info("vasak-connect: se cortó el flujo de señales");
     });

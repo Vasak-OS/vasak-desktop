@@ -3,6 +3,8 @@ import type {
 	ConnectApp,
 	ConnectCamera,
 	ConnectDevice,
+	ConnectPairingRequest,
+	ConnectPeer,
 	ConnectRunningApp,
 	ConnectWebcamState,
 } from '@/interfaces/connect';
@@ -75,3 +77,44 @@ export const stopConnectWebcam = (): Promise<boolean> => invoke<boolean>('connec
  */
 export const connectWebcamState = (): Promise<ConnectWebcamState> =>
 	invoke<ConnectWebcamState>('connect_webcam_state');
+
+/**
+ * The channel peers the service sees now.
+ *
+ * Never rejects: an empty list covers both "no peer" and "the service is not
+ * running", the same as the device list.
+ */
+export const listConnectPeers = (): Promise<ConnectPeer[]> =>
+	invoke<ConnectPeer[]>('connect_list_peers');
+
+/**
+ * Asks to pair with a discovered peer. Both screens then show the same code.
+ * `false` means the peer's address was not known to try it.
+ */
+export const requestConnectPairing = (deviceId: string): Promise<boolean> =>
+	invoke<boolean>('connect_request_pairing', { deviceId });
+
+/**
+ * Confirms or rejects the pending pairing request. `verification` is the code of
+ * the request being answered: the backend retires only that one, so a newer
+ * request that arrived from the same device during the call is kept.
+ *
+ * Rejects on failure, unlike the listing calls: a trust decision that silently
+ * does nothing is the worst outcome.
+ */
+export const confirmConnectPairing = (
+	deviceId: string,
+	verification: string,
+	accept: boolean
+): Promise<boolean> =>
+	invoke<boolean>('connect_confirm_pairing', { deviceId, verification, accept });
+
+/**
+ * The pairing request waiting to be confirmed, or `null`.
+ *
+ * The connect window asks for it on open: the window is created after the
+ * signal that carries the verification code, so the live event alone would miss
+ * a request made while the window was closed.
+ */
+export const pendingConnectPairing = (): Promise<ConnectPairingRequest | null> =>
+	invoke<ConnectPairingRequest | null>('connect_pending_pairing');

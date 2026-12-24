@@ -114,8 +114,9 @@ use commands::{
     weather_place, weather_release, weather_store, WeatherCache,
 };
 use connect::{
-    connect_launch_app, connect_list_apps, connect_list_cameras, connect_list_devices,
-    connect_list_running, connect_start_webcam, connect_stop_app, connect_stop_webcam,
+    connect_confirm_pairing, connect_launch_app, connect_list_apps, connect_list_cameras,
+    connect_list_devices, connect_list_peers, connect_list_running, connect_pending_pairing,
+    connect_request_pairing, connect_start_webcam, connect_stop_app, connect_stop_webcam,
     connect_webcam_state,
 };
 use dbus_pool::DbusPool;
@@ -185,6 +186,7 @@ pub fn run() {
         .manage(tray::launcher_entry::create_launcher_entry_store())
         .manage(SystrayPopupState(std::sync::Mutex::new(None)))
         .manage(WeatherCache::default())
+        .manage(connect::PendingPairing::default())
         .plugin(tauri_plugin_positioner::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_config_manager::init())
@@ -370,6 +372,10 @@ pub fn run() {
             connect_start_webcam,
             connect_stop_webcam,
             connect_webcam_state,
+            connect_list_peers,
+            connect_request_pairing,
+            connect_confirm_pairing,
+            connect_pending_pairing,
             toggle_connect_menu,
             screen_time::screen_time_range,
             screen_time::screen_time_clear,

@@ -103,6 +103,11 @@ views:
     close: Cerrar
     openApps: "{0} en ejecución"
     connecting: Conectando…
+    pairingTitle: Pedido de vinculación
+    pairingBody: Confirmá que este código coincide con el que muestra el teléfono.
+    pairingConfirm: Vincular
+    pairingReject: Rechazar
+    pairingError: No se pudo responder. Probá de nuevo.
     webcam: Usar la cámara como webcam
     webcamHint: Prendela antes de abrir la videollamada.
     webcamActive: "Encendida · {0}"

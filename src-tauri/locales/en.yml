@@ -103,6 +103,11 @@ views:
     close: Close
     openApps: "{0} running"
     connecting: Connecting…
+    pairingTitle: Pairing request
+    pairingBody: Confirm this code matches the one shown on the phone.
+    pairingConfirm: Pair
+    pairingReject: Reject
+    pairingError: Could not respond. Try again.
     webcam: Use the camera as a webcam
     webcamHint: Turn it on before opening the video call.
     webcamActive: "On · {0}"

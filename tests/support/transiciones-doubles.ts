@@ -19,5 +19,7 @@ export const listConnectApps = async () => [];
 export const listConnectRunning = async () => [];
 export const launchConnectApp = async () => 0;
 export const stopConnectApp = async () => true;
+export const pendingConnectPairing = async () => null;
+export const confirmConnectPairing = async () => true;
 
 export const logError = () => {};
