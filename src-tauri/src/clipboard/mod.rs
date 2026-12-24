@@ -57,37 +57,73 @@ fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Abre la base del historial, creando su carpeta. `None` si no se pudo (sin
-/// carpeta de datos, o la base ilegible): el historial sigue en memoria.
-fn open_db(app: &AppHandle) -> Option<persist::Db> {
-    let path = db_path(app)?;
+/// Por qué no se pudo abrir la base, para decidir qué hacer con el archivo.
+enum OpenFailure {
+    /// La base existe pero está corrupta (cabecera ilegible): hay que apartarla y
+    /// recrearla, o cada arranque fallará igual y el historial quedará efímero.
+    Corrupt,
+    /// No se pudo abrir por otra razón —sin carpeta de datos, sin permisos, disco
+    /// lleno—: no se toca el archivo (una base sana pero inaccesible no se
+    /// renombra), el historial sigue en memoria y un arreglo posterior la recupera.
+    Unavailable,
+}
+
+/// Si el error de SQLite es de base corrupta (cabecera ilegible o «no es una base
+/// de datos»), por oposición a permisos, archivo ausente o disco.
+fn is_corruption(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(e, _)
+            if matches!(
+                e.code,
+                rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+            )
+    )
+}
+
+/// Abre la base del historial sobre una ruta concreta, creando su carpeta. En
+/// error distingue una base corrupta (que hay que apartar y recrear) de una
+/// indisponible (que se deja como está, para no renombrar una base sana pero
+/// inaccesible). Sin `AppHandle`, para poder probar la clasificación de errores
+/// con archivos de verdad.
+fn open_db_at(path: &std::path::Path) -> Result<persist::Db, OpenFailure> {
     if let Some(parent) = path.parent() {
         if let Err(error) = create_private_dir(parent) {
             crate::logger::log_warning(&format!(
                 "[portapapeles] no se pudo crear la carpeta de la base: {error}"
             ));
-            return None;
+            return Err(OpenFailure::Unavailable);
         }
     }
-    match persist::Db::open(&path) {
-        Ok(db) => Some(db),
+    match persist::Db::open(path) {
+        Ok(db) => Ok(db),
         Err(error) => {
             crate::logger::log_warning(&format!(
                 "[portapapeles] no se pudo abrir la base del historial: {error}"
             ));
-            None
+            if is_corruption(&error) {
+                Err(OpenFailure::Corrupt)
+            } else {
+                Err(OpenFailure::Unavailable)
+            }
         }
     }
 }
 
-/// Borra la base y sus archivos auxiliares de SQLite. Se llama al apagar la
-/// persistencia: por privacidad, apagarla no deja el historial olvidado en disco.
+/// Borra la base, sus archivos auxiliares de SQLite y la copia apartada de una
+/// base corrupta. Se llama al apagar la persistencia: por privacidad, apagarla no
+/// deja el historial olvidado en disco, ni en el archivo vivo ni en la cuarentena.
 fn delete_db(app: &AppHandle) {
-    let Some(path) = db_path(app) else {
-        return;
-    };
+    if let Some(path) = db_path(app) {
+        delete_db_at(&path);
+    }
+}
+
+/// El trabajo de [`delete_db`] sobre una ruta concreta, para poder probar que la
+/// cuarentena también se borra.
+fn delete_db_at(path: &std::path::Path) {
     for suffix in ["", "-journal", "-wal", "-shm"] {
-        let mut raw = path.clone().into_os_string();
+        let mut raw = path.as_os_str().to_os_string();
         raw.push(suffix);
         let file = std::path::PathBuf::from(raw);
         if file.exists() {
@@ -101,26 +137,85 @@ fn delete_db(app: &AppHandle) {
             }
         }
     }
+    // La copia apartada de una base corrupta (`history.db.corrupt`) también es
+    // historial en claro: apagar la persistencia tiene que llevársela.
+    let aside = path.with_extension("db.corrupt");
+    if aside.exists() {
+        if let Err(error) = std::fs::remove_file(&aside) {
+            crate::logger::log_error(&format!(
+                "[portapapeles] no se pudo borrar la base apartada {}: {error}",
+                aside.display()
+            ));
+        }
+    }
 }
 
 /// Aparta una base ilegible en `history.db.corrupt` (pisando una copia vieja
-/// apartada) y borra sus sidecars, para no pisar lo que podría recuperarse y para
-/// que la base nueva arranque limpia.
-fn quarantine_db(app: &AppHandle) {
-    let Some(path) = db_path(app) else {
-        return;
-    };
+/// apartada) y borra sus sidecars. Devuelve si pudo moverla: si el renombre falla
+/// —por ejemplo, `history.db.corrupt` ya existe como directorio— devuelve `false`,
+/// para que quien llama **no** abra una base nueva encima de la que no se pudo
+/// apartar (lo que fallaría al guardar y dejaría el historial sin persistir en
+/// silencio).
+fn quarantine_db_at(path: &std::path::Path) -> bool {
     let aside = path.with_extension("db.corrupt");
-    if let Err(error) = std::fs::rename(&path, &aside) {
+    if let Err(error) = std::fs::rename(path, &aside) {
         crate::logger::log_error(&format!(
             "[portapapeles] no se pudo apartar la base ilegible {}: {error}",
             path.display()
         ));
+        return false;
     }
     for suffix in ["-journal", "-wal", "-shm"] {
-        let mut raw = path.clone().into_os_string();
+        let mut raw = path.as_os_str().to_os_string();
         raw.push(suffix);
         let _ = std::fs::remove_file(std::path::PathBuf::from(raw));
+    }
+    true
+}
+
+/// Aparta una base ilegible y abre una nueva en su lugar. `None` si no se pudo
+/// apartar (no se pisa lo que no se pudo mover) o no se pudo recrear.
+fn quarantine_and_recreate_at(path: &std::path::Path) -> Option<persist::Db> {
+    if !quarantine_db_at(path) {
+        return None;
+    }
+    open_db_at(path).ok()
+}
+
+/// Abre la base y la carga, lista para sembrar o adoptar. Envoltorio fino sobre
+/// [`open_and_load_at`] que resuelve la ruta desde el `AppHandle`.
+fn open_and_load(app: &AppHandle) -> Option<(persist::Db, persist::Loaded)> {
+    let path = db_path(app)?;
+    open_and_load_at(&path)
+}
+
+/// El trabajo de [`open_and_load`] sobre una ruta concreta. Aparta y recrea si la
+/// base está corrupta al abrir o ilegible al cargar; devuelve `None` si está
+/// indisponible (se sigue en memoria) o si no se pudo apartar una ilegible.
+fn open_and_load_at(path: &std::path::Path) -> Option<(persist::Db, persist::Loaded)> {
+    let db = match open_db_at(path) {
+        Ok(db) => db,
+        Err(OpenFailure::Corrupt) => {
+            crate::logger::log_warning(
+                "[portapapeles] base del historial corrupta al abrir; se aparta y se recrea",
+            );
+            quarantine_and_recreate_at(path)?
+        }
+        Err(OpenFailure::Unavailable) => return None,
+    };
+    match db.load() {
+        Ok(loaded) => Some((db, loaded)),
+        Err(error) => {
+            // Abre pero no se puede leer (p. ej. una base vieja sin la columna
+            // `position`): se aparta —para poder recuperarla— y se recrea, en vez
+            // de engancharla y pisarla con un anillo vacío.
+            crate::logger::log_warning(&format!(
+                "[portapapeles] base del historial ilegible al cargar; se aparta y se recrea: {error}"
+            ));
+            drop(db);
+            let fresh = quarantine_and_recreate_at(path)?;
+            Some((fresh, persist::Loaded::default()))
+        }
     }
 }
 
@@ -142,27 +237,9 @@ fn configure_persistence(app: &AppHandle) {
         delete_db(app);
         return;
     }
-    let Some(db) = open_db(app) else {
-        return;
-    };
-    match db.load() {
-        Ok(loaded) => {
-            store::enable_persistence(db, settings.retention, loaded);
-            crate::logger::log_info("[portapapeles] persistencia encendida");
-        }
-        Err(error) => {
-            // Base ilegible: se aparta (para poder recuperarla) y se recrea, en vez
-            // de engancharla con un anillo vacío, que al vuelca borraría todo.
-            crate::logger::log_warning(&format!(
-                "[portapapeles] base del historial ilegible; se aparta y se recrea: {error}"
-            ));
-            drop(db);
-            quarantine_db(app);
-            if let Some(fresh) = open_db(app) {
-                store::enable_persistence(fresh, settings.retention, persist::Loaded::default());
-                crate::logger::log_info("[portapapeles] persistencia encendida (base nueva)");
-            }
-        }
+    if let Some((db, loaded)) = open_and_load(app) {
+        store::enable_persistence(db, settings.retention, loaded);
+        crate::logger::log_info("[portapapeles] persistencia encendida");
     }
 }
 
@@ -176,29 +253,27 @@ fn watch_config_changes(app: &AppHandle) {
             // ignora el evento, nunca se apaga ni se borra por no poder leerla.
             return;
         };
-        match (settings.persist, store::is_persisting()) {
-            // Se prendió en caliente: adopta lo que ya está en memoria y lo vuelca,
-            // en vez de recargar del disco y perder lo recién copiado.
-            (true, false) => {
-                if let Some(db) = open_db(&handle) {
-                    store::adopt_persistence(db, settings.retention);
-                    crate::logger::log_info(
-                        "[portapapeles] persistencia encendida desde la configuración",
-                    );
-                }
-            }
-            // Se apagó: deja de escribir y borra la base.
-            (false, true) => {
+        // Apagada: deja de escribir (si estaba) y borra la base **siempre**, aunque
+        // el arranque no la haya enganchado (base inaccesible entonces), para
+        // cumplir la promesa de que apagar la persistencia no deja historial.
+        if !settings.persist {
+            if store::is_persisting() {
                 store::disable_persistence();
-                delete_db(&handle);
                 crate::logger::log_info(
                     "[portapapeles] persistencia apagada desde la configuración",
                 );
             }
+            delete_db(&handle);
+            return;
+        }
+        if store::is_persisting() {
             // Sigue encendida: puede haber cambiado la retención.
-            (true, true) => store::set_policy(settings.retention),
-            // Sigue apagada: nada que hacer.
-            (false, false) => {}
+            store::set_policy(settings.retention);
+        } else if let Some((db, loaded)) = open_and_load(&handle) {
+            // Se prendió en caliente, o el arranque no pudo enganchar una base que
+            // ahora sí abre: se adopta lo de la sesión reconciliado con el disco.
+            store::adopt_persistence(db, settings.retention, loaded);
+            crate::logger::log_info("[portapapeles] persistencia encendida desde la configuración");
         }
     });
 }
@@ -415,7 +490,8 @@ mod persistence_tests {
 
     fn encender(escenario: &Escenario, policy: store::RetentionPolicy) {
         let db = persist::Db::open(&escenario.archivo()).unwrap();
-        store::adopt_persistence(db, policy);
+        let loaded = db.load().unwrap();
+        store::adopt_persistence(db, policy, loaded);
     }
 
     fn mimes(values: &[&str]) -> Vec<String> {
@@ -693,6 +769,130 @@ mod persistence_tests {
         assert!(!crudo
             .windows(b"hunter2".len())
             .any(|ventana| ventana == b"hunter2"));
+    }
+
+    // ── Reconciliación al encender en caliente y fijados vencidos ────────────
+
+    fn entrada(id: u64, text: &str, created: u64, pinned: bool) -> store::Entry {
+        store::Entry {
+            id,
+            text: text.into(),
+            created,
+            pinned,
+        }
+    }
+
+    fn sin_podar() -> store::RetentionPolicy {
+        store::RetentionPolicy {
+            cap: 25,
+            max_age_days: 0,
+        }
+    }
+
+    #[test]
+    fn encender_en_caliente_con_disco_con_datos_no_pierde_ni_el_disco_ni_la_sesion() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        {
+            let mut previa = persist::Db::open(&esc.archivo()).unwrap();
+            let ring: std::collections::VecDeque<_> =
+                vec![entrada(1, "viejo-disco", 1000, false)].into();
+            let hidden: HashSet<String> = [store::digest("secreto-borrado")].into();
+            previa.save(&ring, &hidden, 2).unwrap();
+        }
+        store::remember("nuevo-sesion".into());
+
+        let db = persist::Db::open(&esc.archivo()).unwrap();
+        let loaded = db.load().unwrap();
+        store::adopt_persistence(db, sin_podar(), loaded);
+
+        let textos: Vec<String> = store::snapshot().into_iter().map(|e| e.text).collect();
+        assert!(textos.contains(&"viejo-disco".to_string()));
+        assert!(textos.contains(&"nuevo-sesion".to_string()));
+        // La tumba del disco se preservó: lo borrado no resucita.
+        store::remember("secreto-borrado".into());
+        assert!(!store::snapshot()
+            .iter()
+            .any(|e| e.text == "secreto-borrado"));
+        // Y el disco quedó igual que la memoria.
+        let en_disco = esc.textos_en_disco();
+        assert!(en_disco.contains(&"viejo-disco".to_string()));
+        assert!(en_disco.contains(&"nuevo-sesion".to_string()));
+    }
+
+    #[test]
+    fn soltar_una_fijada_vencida_la_poda_por_antiguedad() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        let db = persist::Db::open(&esc.archivo()).unwrap();
+        let loaded = persist::Loaded {
+            ring: vec![entrada(1, "fijada-vieja", 1, true)].into(),
+            hidden: HashSet::new(),
+            next_id: 2,
+        };
+        let policy = store::RetentionPolicy {
+            cap: 25,
+            max_age_days: 1,
+        };
+        store::adopt_persistence(db, policy, loaded);
+        // Fijada: exenta de la retención, sobrevive a la siembra.
+        assert_eq!(store::snapshot().len(), 1);
+
+        assert!(store::set_pin(1, false));
+        assert!(store::snapshot().is_empty());
+        assert!(esc.textos_en_disco().is_empty());
+    }
+
+    // ── Archivos de la base: borrado, cuarentena y recuperación ──────────────
+
+    fn basura(path: &std::path::Path) {
+        std::fs::write(path, b"esto no es una base sqlite, ni de cerca; son bytes cualesquiera de relleno para que parezca una cabecera ilegible").unwrap();
+    }
+
+    #[test]
+    fn apagar_la_persistencia_borra_tambien_la_copia_apartada() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        let path = esc.0.join("history.db");
+        drop(persist::Db::open(&path).unwrap());
+        let aside = path.with_extension("db.corrupt");
+        std::fs::write(&aside, b"historial en claro").unwrap();
+
+        delete_db_at(&path);
+
+        assert!(!path.exists());
+        assert!(!aside.exists());
+    }
+
+    #[test]
+    fn una_base_corrupta_al_abrir_se_aparta_y_se_recrea_vacia() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        let path = esc.0.join("history.db");
+        basura(&path);
+
+        let (db, loaded) = open_and_load_at(&path).expect("se recupera");
+
+        assert_eq!(loaded, persist::Loaded::default());
+        assert_eq!(db.load().unwrap(), persist::Loaded::default());
+        let aside = path.with_extension("db.corrupt");
+        assert!(aside.exists());
+        assert!(std::fs::read(&aside).unwrap().starts_with(b"esto no es"));
+    }
+
+    #[test]
+    fn si_no_se_puede_apartar_la_base_ilegible_no_se_recrea_encima() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        let path = esc.0.join("history.db");
+        basura(&path);
+        // El destino de la cuarentena es un directorio: el renombre falla.
+        std::fs::create_dir(path.with_extension("db.corrupt")).unwrap();
+
+        assert!(!quarantine_db_at(&path));
+        assert!(open_and_load_at(&path).is_none());
+        // Lo que no se pudo apartar queda como estaba, sin pisar.
+        assert!(std::fs::read(&path).unwrap().starts_with(b"esto no es"));
     }
 }
 

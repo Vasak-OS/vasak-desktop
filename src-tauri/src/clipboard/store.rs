@@ -203,7 +203,12 @@ pub fn drop_expired(ring: &mut VecDeque<Entry>, max_age_days: u64, now: u64) -> 
     if max_age_days == 0 {
         return false;
     }
-    let cutoff = now.saturating_sub(max_age_days.saturating_mul(MS_PER_DAY));
+    // Piso en 1: si el límite excede `now` (días desmesurados), `saturating_sub`
+    // daría 0 y `created >= 0` sería siempre cierto, dejando sobrevivir hasta una
+    // entrada sin fecha (`created == 0`), que debe caer bajo cualquier límite.
+    let cutoff = now
+        .saturating_sub(max_age_days.saturating_mul(MS_PER_DAY))
+        .max(1);
     let before = ring.len();
     ring.retain(|entry| entry.pinned || entry.created >= cutoff);
     ring.len() != before
@@ -250,6 +255,24 @@ pub fn admit(
         return false;
     }
     insert(ring, text, cap, next_id, now)
+}
+
+/// Recibe una copia nueva: **poda por antigüedad y luego admite**. Puro, con `now`
+/// inyectable, para probar el orden sin un reloj de verdad. Importa el orden: si lo
+/// que se vuelve a copiar es la cabeza del anillo y además venció, admitir primero
+/// lo dejaría sin re-fechar y la poda posterior lo borraría, perdiendo esa copia;
+/// podando antes, admitir la vuelve a crear fresca. Devuelve si el anillo cambió.
+pub fn receive(
+    ring: &mut VecDeque<Entry>,
+    hidden: &HashSet<String>,
+    text: String,
+    policy: &RetentionPolicy,
+    next_id: &mut u64,
+    now: u64,
+) -> bool {
+    let mut changed = drop_expired(ring, policy.max_age_days, now);
+    changed |= admit(ring, hidden, text, policy.cap, next_id, now);
+    changed
 }
 
 /// Fija o suelta la entrada `id`. Devuelve si existía.
@@ -373,16 +396,14 @@ pub fn remember(text: String) {
     let mut guard = lock();
     let store = &mut *guard;
     let now = now_ms();
-    let mut changed = admit(
+    let changed = receive(
         &mut store.ring,
         &store.hidden,
         text,
-        store.policy.cap,
+        &store.policy,
         &mut store.next_id,
         now,
     );
-    // Una copia nueva es también la ocasión de echar lo que venció por tiempo.
-    changed |= drop_expired(&mut store.ring, store.policy.max_age_days, now);
     if changed {
         store.save();
     }
@@ -394,6 +415,12 @@ pub fn set_pin(id: u64, pinned: bool) -> bool {
     let store = &mut *guard;
     let changed = set_pinned(&mut store.ring, id, pinned, store.policy.cap);
     if changed {
+        // Al soltar una fijada vuelve a contar para las dos podas: `set_pinned` ya
+        // reaplicó el tope por cantidad; acá se reaplica también la poda por
+        // antigüedad, por si quedó vieja mientras estaba exenta.
+        if !pinned {
+            drop_expired(&mut store.ring, store.policy.max_age_days, now_ms());
+        }
         store.save();
     }
     changed
@@ -460,17 +487,43 @@ pub fn enable_persistence(db: persist::Db, policy: RetentionPolicy, loaded: pers
     store.save();
 }
 
-/// Enciende la persistencia **adoptando lo que ya está en memoria**.
+/// Enciende la persistencia **adoptando lo que ya está en memoria**, reconciliado
+/// con lo que haya en disco.
 ///
-/// Es el camino de encenderla en caliente (la persona la prende en
-/// Configuración): se conserva el historial de la sesión y se lo vuelca a la base
-/// —creándola o pisando una vieja—, en vez de recargar del disco y perder lo
-/// recién copiado.
-pub fn adopt_persistence(db: persist::Db, policy: RetentionPolicy) {
+/// Es el camino de encenderla en caliente. Dos casos, según lo que traiga `loaded`:
+///
+/// - **Opt-in genuino** (disco vacío): la persona la prende en Configuración. Un
+///   opt-out anterior borró la base, así que no hay nada que reconciliar: se adopta
+///   la sesión tal cual y se vuelca.
+/// - **Restauración** (disco con datos): el arranque no pudo enganchar una base que
+///   sí tenía historial (config ilegible o base inaccesible entonces) y un cambio
+///   de configuración posterior la encuentra accesible. Pisar el disco con la
+///   sesión perdería ese historial, sus fijados y su tumba. En cambio, el disco es
+///   la autoridad del historial previo y encima se re-admiten, de más vieja a más
+///   nueva, las entradas copiadas en el hueco: no se pierde ninguna ni resucita lo
+///   que la tumba del disco enterró, y los ids no colisionan (`next_id` toma el
+///   mayor de los dos).
+pub fn adopt_persistence(db: persist::Db, policy: RetentionPolicy, loaded: persist::Loaded) {
     let mut guard = lock();
     let store = &mut *guard;
     store.policy = policy;
     store.db = Some(db);
+    if loaded != persist::Loaded::default() {
+        let session: Vec<Entry> = store.ring.iter().cloned().collect();
+        store.ring = loaded.ring;
+        store.hidden = loaded.hidden;
+        store.next_id = loaded.next_id.max(store.next_id);
+        for entry in session.iter().rev() {
+            admit(
+                &mut store.ring,
+                &store.hidden,
+                entry.text.clone(),
+                store.policy.cap,
+                &mut store.next_id,
+                entry.created,
+            );
+        }
+    }
     apply_retention(&mut store.ring, &store.policy, now_ms());
     store.save();
 }
@@ -1018,5 +1071,33 @@ mod tests {
         let mut ring: VecDeque<Entry> = vec![e(2, "a", 5, false), e(1, "b", 1, false)].into();
         assert!(apply_retention(&mut ring, &policy, 100 * DIA));
         assert_eq!(textos(&ring), ["a"]);
+    }
+
+    #[test]
+    fn drop_expired_con_limite_desmesurado_sigue_echando_lo_sin_fecha() {
+        let now = 100 * DIA;
+        // El límite excede `now`: `saturating_sub` daría 0 y, sin piso, una entrada
+        // sin fecha (`created == 0`) sobreviviría.
+        for limite in [u64::MAX, 10_000_000] {
+            let mut ring: VecDeque<Entry> =
+                vec![e(2, "con fecha", 5, false), e(1, "sin fecha", 0, false)].into();
+            assert!(drop_expired(&mut ring, limite, now));
+            assert_eq!(textos(&ring), ["con fecha"]);
+        }
+    }
+
+    #[test]
+    fn recibir_re_copia_de_la_cabeza_vencida_no_la_pierde() {
+        let now = 100 * DIA;
+        let policy = RetentionPolicy {
+            cap: 25,
+            max_age_days: 1,
+        };
+        let mut ring: VecDeque<Entry> = vec![e(1, "A", 1, false)].into();
+        let hidden = HashSet::new();
+        let mut next_id = 2;
+        receive(&mut ring, &hidden, "A".into(), &policy, &mut next_id, now);
+        assert_eq!(textos(&ring), ["A"]);
+        assert_eq!(ring[0].created, now);
     }
 }
