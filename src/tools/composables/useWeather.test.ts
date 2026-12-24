@@ -8,7 +8,7 @@
  * orden: primero lo guardado, después un pedido que sale bien y uno que falla.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { forecastUrl } from '@/tools/forecast-url';
+import { airQualityUrl, forecastUrl } from '@/tools/forecast-url';
 import type { WeatherUnits } from '@/tools/weather-units';
 
 type Handler = (args: Record<string, unknown>) => unknown;
@@ -16,6 +16,11 @@ type Handler = (args: Record<string, unknown>) => unknown;
 const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
 const handlers: Record<string, Handler> = {};
 const requested: string[] = [];
+/** Los pedidos a la API de calidad del aire (vasak-desktop#339), aparte de `requested`. */
+const airRequested: string[] = [];
+/** Qué contesta la calidad del aire; por omisión un error, que no altera lo guardado. */
+const airQuality = { current: { time: '2026-03-22T12:00', european_aqi: 42, pm2_5: 8.4 } };
+let respondAir: () => Promise<Response> = async () => new Response('no', { status: 503 });
 /** Los escuchas de eventos que el módulo registró, por nombre de evento. */
 const listeners: Record<string, Array<(event: { payload?: unknown }) => unknown>> = {};
 const callbacks = new Map<number, (event: { payload?: unknown }) => unknown>();
@@ -68,6 +73,13 @@ beforeAll(async () => {
 		},
 	};
 	globalThis.fetch = (async (input: string) => {
+		// La calidad del aire es un pedido secundario y paralelo: se registra aparte
+		// para que las aserciones del pronóstico (orden, cantidad) sigan siendo las
+		// del pedido principal.
+		if (new URL(String(input)).hostname === 'air-quality-api.open-meteo.com') {
+			airRequested.push(String(input));
+			return respondAir();
+		}
 		requested.push(String(input));
 		return respond(String(input));
 	}) as typeof fetch;
@@ -518,5 +530,77 @@ describe('la ciudad elegida del clima', () => {
 		await configChanged();
 		await settle();
 		expect(requested).toEqual([]);
+	});
+});
+
+describe('la calidad del aire en el clima compartido (vasak-desktop#339)', () => {
+	const place = { lat: -34.6, lon: -58.38 };
+	const forecast = { ...saved, current: { temperature_2m: 20, is_day: 1, weather_code: 1 } };
+
+	const lastStore = () => calls.filter((call) => call.cmd === 'weather_store').at(-1);
+
+	test('pide la calidad del aire del mismo lugar y la pega al pronóstico que guarda', async () => {
+		// Ubicación automática: sin ciudad elegida en la configuración.
+		handlers['plugin:config-manager|read_config'] = () => JSON.stringify({});
+		handlers.weather_claim = () => true;
+		handlers.weather_place = () => place;
+		respond = async () => new Response(JSON.stringify(forecast));
+		respondAir = async () => new Response(JSON.stringify(airQuality));
+		requested.length = 0;
+		airRequested.length = 0;
+		calls.length = 0;
+
+		await weather.refresh();
+
+		expect(requested).toEqual([forecastUrl(place)]);
+		expect(airRequested).toEqual([airQualityUrl(place)]);
+		expect(lastStore()?.args).toEqual({
+			datos: { ...forecast, air_quality: airQuality },
+			lugar: place,
+		});
+	});
+
+	test('si la calidad del aire contesta un error, el pronóstico se guarda igual y sin ella', async () => {
+		respondAir = async () => new Response('no', { status: 503 });
+		calls.length = 0;
+
+		await weather.refresh();
+
+		expect(lastStore()?.args).toEqual({ datos: forecast, lugar: place });
+		expect(weather.current.value?.temperature_2m).toBe(20);
+		expect(weather.failed.value).toBe(false);
+	});
+
+	test('si el pedido de la calidad del aire lanza, el pronóstico se guarda igual', async () => {
+		respondAir = async () => {
+			throw new Error('sin red');
+		};
+		calls.length = 0;
+
+		await weather.refresh();
+
+		expect(lastStore()?.args).toEqual({ datos: forecast, lugar: place });
+		expect(weather.failed.value).toBe(false);
+	});
+
+	test('que la calidad del aire falle no suelta el turno: el pronóstico manda', async () => {
+		respondAir = async () => new Response('no', { status: 500 });
+		calls.length = 0;
+
+		await weather.refresh();
+
+		expect(calls.map((call) => call.cmd)).not.toContain('weather_release');
+		expect(lastStore()).toBeDefined();
+	});
+
+	test('si falla el pronóstico, falla aunque la calidad del aire venga bien', async () => {
+		respondAir = async () => new Response(JSON.stringify(airQuality));
+		respond = async () => new Response('no', { status: 503 });
+		calls.length = 0;
+
+		await weather.refresh();
+
+		expect(lastStore()).toBeUndefined();
+		expect(calls.map((call) => call.cmd)).toContain('weather_release');
 	});
 });

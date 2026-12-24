@@ -275,6 +275,168 @@ describe('el clima de un día', () => {
 	});
 });
 
+/**
+ * Las métricas extra del día (vasak-desktop#339): el pronóstico de `forecast()` más
+ * lo que suma el pedido nuevo —ráfagas, presión, UV, visibilidad, precipitación,
+ * amanecer y atardecer— y la calidad del aire de «ahora».
+ */
+function withExtras(): ForecastData {
+	const base = forecast();
+	const hours = base.hourly?.time?.length ?? 0;
+	const hourly = base.hourly;
+	if (!hourly || !base.daily) throw new Error('el pronóstico de prueba no trae horas');
+	// Hoy (0-23): presión 1000, ráfagas 20 (pico 40), UV 2 (pico 7), visibilidad 10000.
+	// Mañana (24-47): presión 1010, ráfagas 50 (pico 90), UV 3 (pico 5), visibilidad 6000.
+	const today = (h: number) => h < 24;
+	return {
+		...base,
+		current: {
+			...(base.current ?? {}),
+			wind_gusts_10m: 22.4,
+			surface_pressure: 1013.4,
+			uv_index: 5.6,
+			precipitation: 0.2,
+		},
+		current_units: {
+			...(base.current_units ?? {}),
+			surface_pressure: 'hPa',
+		},
+		hourly: {
+			...hourly,
+			wind_gusts_10m: Array.from({ length: hours }, (_, h) =>
+				today(h) ? (h === 15 ? 40 : 20) : h === 40 ? 90 : 50
+			),
+			surface_pressure: Array.from({ length: hours }, (_, h) => (today(h) ? 1000 : 1010)),
+			uv_index: Array.from({ length: hours }, (_, h) =>
+				today(h) ? (h === 13 ? 7 : 2) : h === 13 + 24 ? 5 : 3
+			),
+			visibility: Array.from({ length: hours }, (_, h) => (today(h) ? 10000 : 6000)),
+		},
+		daily: {
+			...base.daily,
+			sunrise: ['2026-03-22T06:48', '2026-03-23T06:49'],
+			sunset: ['2026-03-22T19:07', '2026-03-23T19:05'],
+			precipitation_sum: [1.5, 12.25],
+			wind_gusts_10m_max: [44, 95],
+			uv_index_max: [7.3, 5.1],
+		},
+		air_quality: { current: { time: '2026-03-22T22:00', european_aqi: 38, pm2_5: 9.7 } },
+	};
+}
+
+describe('las métricas extra del clima de un día (vasak-desktop#339)', () => {
+	const now = here(2026, 2, 22, 22, 41);
+
+	test('hoy trae lo de ahora: presión, ráfagas y UV de current, y la calidad del aire', () => {
+		const day = dayWeather(withExtras(), '2026-03-22', now);
+
+		expect(day).toMatchObject({
+			pressure: 1013.4,
+			gusts: 22.4,
+			uv: 5.6,
+			aqi: 38,
+			pm25: 9.7,
+		});
+	});
+
+	test('hoy trae la visibilidad de la hora en curso, la lluvia del día y el sol', () => {
+		const day = dayWeather(withExtras(), '2026-03-22', now);
+
+		expect(day).toMatchObject({
+			visibility: 10000,
+			precipitation: 1.5,
+			sunrise: '2026-03-22T06:48',
+			sunset: '2026-03-22T19:07',
+		});
+	});
+
+	test('otro día es su resumen: presión y visibilidad medias, ráfagas y UV máximos', () => {
+		const day = dayWeather(withExtras(), '2026-03-23', now);
+
+		expect(day).toMatchObject({
+			pressure: 1010,
+			gusts: 95,
+			uv: 5.1,
+			visibility: 6000,
+			precipitation: 12.25,
+			sunrise: '2026-03-23T06:49',
+			sunset: '2026-03-23T19:05',
+		});
+	});
+
+	test('la calidad del aire es de «ahora»: otro día no la trae', () => {
+		const day = dayWeather(withExtras(), '2026-03-23', now);
+
+		expect(day?.aqi).toBeNull();
+		expect(day?.pm25).toBeNull();
+	});
+
+	test('si el resumen diario no trae ráfagas ni UV máximos, salen de las horas del día', () => {
+		const weather = withExtras();
+		if (weather.daily) {
+			weather.daily.wind_gusts_10m_max = undefined;
+			weather.daily.uv_index_max = undefined;
+		}
+		const day = dayWeather(weather, '2026-03-23', now);
+
+		expect(day?.gusts).toBe(90);
+		expect(day?.uv).toBe(5);
+	});
+
+	test('lo que falta queda en null y no rompe el día', () => {
+		// El pronóstico de siempre, sin ninguna de las métricas nuevas.
+		const today = dayWeather(forecast(), '2026-03-22', now);
+		const other = dayWeather(forecast(), '2026-03-23', now);
+
+		for (const day of [today, other]) {
+			expect(day).not.toBeNull();
+			expect(day?.gusts ?? null).toBeNull();
+			expect(day?.uv ?? null).toBeNull();
+			expect(day?.visibility ?? null).toBeNull();
+			expect(day?.precipitation ?? null).toBeNull();
+			expect(day?.sunrise ?? null).toBeNull();
+			expect(day?.sunset ?? null).toBeNull();
+			expect(day?.aqi ?? null).toBeNull();
+			expect(day?.pm25 ?? null).toBeNull();
+		}
+		expect(today?.pressure ?? null).toBeNull();
+	});
+
+	test('un valor que no es número (NaN) no se muestra', () => {
+		const weather = withExtras();
+		if (weather.current) weather.current.uv_index = Number.NaN;
+		if (weather.air_quality?.current) weather.air_quality.current.pm2_5 = Number.NaN;
+		const day = dayWeather(weather, '2026-03-22', now);
+
+		expect(day?.uv).toBeNull();
+		expect(day?.pm25).toBeNull();
+		expect(day?.aqi).toBe(38);
+	});
+
+	test('las unidades de presión y precipitación salen del pronóstico, o de hPa y mm', () => {
+		const custom = withExtras();
+		custom.current_units = { ...custom.current_units, surface_pressure: 'inHg' };
+		custom.hourly_units = { precipitation: 'inch' };
+
+		expect(dayWeather(custom, '2026-03-22', now)?.units).toMatchObject({
+			pressure: 'inHg',
+			precipitation: 'inch',
+		});
+		expect(dayWeather(forecast(), '2026-03-22', now)?.units).toMatchObject({
+			pressure: 'hPa',
+			precipitation: 'mm',
+		});
+	});
+
+	test('los cuatro anillos no cambian con las métricas extra', () => {
+		const labels = { wind: 'Viento', humidity: 'Humedad', rain: 'Lluvia', feelsLike: 'Sensación' };
+		const rings = weatherRings(dayWeather(withExtras(), '2026-03-22', now), labels);
+
+		expect(rings.map((ring) => ring.key)).toEqual(['wind', 'humidity', 'rain', 'feelsLike']);
+		expect(rings).toEqual(weatherRings(dayWeather(forecast(), '2026-03-22', now), labels));
+	});
+});
+
 describe('«ahora» y «hoy» en la zona del lugar elegido (vasak-desktop#357)', () => {
 	// La máquina está en Buenos Aires (UTC−3). Este instante es el 22/03 12:30
 	// allá, pero ya el 23/03 00:30 en Tokio (+9 h).

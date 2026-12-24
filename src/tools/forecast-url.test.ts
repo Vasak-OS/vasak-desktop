@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { FORECAST_FIELDS, forecastUrl } from '@/tools/forecast-url';
+import {
+	AIR_QUALITY_FIELDS,
+	airQualityUrl,
+	FORECAST_FIELDS,
+	forecastUrl,
+} from '@/tools/forecast-url';
 
 /**
  * El pedido del clima, compartido por el widget, el panel, el menú y el
@@ -71,5 +76,63 @@ describe('las unidades en el pedido del pronóstico', () => {
 		for (const key of ['latitude', 'longitude', 'current', 'hourly', 'daily', 'timezone']) {
 			expect(imperial.get(key)).toBe(metric.get(key));
 		}
+	});
+});
+
+/** Las métricas extra del widget (vasak-desktop#339). */
+describe('las métricas extra en el pedido del pronóstico', () => {
+	const query = new URL(forecastUrl({ lat: -34.6, lon: -58.38 })).searchParams;
+	const asked = (key: string) => query.get(key)?.split(',') ?? [];
+
+	test('lo de ahora suma el índice UV, la presión, las ráfagas y la precipitación', () => {
+		expect(asked('current')).toEqual(
+			expect.arrayContaining(['uv_index', 'surface_pressure', 'wind_gusts_10m', 'precipitation'])
+		);
+	});
+
+	test('las horas suman la visibilidad y las mismas métricas', () => {
+		expect(asked('hourly')).toEqual(
+			expect.arrayContaining([
+				'visibility',
+				'uv_index',
+				'surface_pressure',
+				'wind_gusts_10m',
+				'precipitation',
+			])
+		);
+	});
+
+	test('el resumen diario suma el amanecer, el atardecer, la lluvia en mm, el UV y las ráfagas máximos', () => {
+		expect(asked('daily')).toEqual(
+			expect.arrayContaining([
+				'sunrise',
+				'sunset',
+				'precipitation_sum',
+				'uv_index_max',
+				'wind_gusts_10m_max',
+			])
+		);
+	});
+
+	test('lo que pide la dirección es lo que declara FORECAST_FIELDS', () => {
+		expect(asked('current')).toEqual([...FORECAST_FIELDS.current]);
+		expect(asked('daily')).toEqual([...FORECAST_FIELDS.daily]);
+	});
+});
+
+describe('el pedido de la calidad del aire', () => {
+	const url = new URL(airQualityUrl({ lat: -34.6, lon: -58.38 }));
+
+	test('va a la API de calidad del aire de Open-Meteo, con el lugar y la zona del lugar', () => {
+		expect(url.origin).toBe('https://air-quality-api.open-meteo.com');
+		expect(url.pathname).toBe('/v1/air-quality');
+		expect(url.searchParams.get('latitude')).toBe('-34.6');
+		expect(url.searchParams.get('longitude')).toBe('-58.38');
+		expect(url.searchParams.get('timezone')).toBe('auto');
+	});
+
+	test('pide el índice europeo y el PM2.5 de ahora', () => {
+		expect(url.searchParams.get('current')).toBe('european_aqi,pm2_5');
+		expect([...AIR_QUALITY_FIELDS.current]).toEqual(['european_aqi', 'pm2_5']);
 	});
 });
