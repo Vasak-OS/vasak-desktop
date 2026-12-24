@@ -1,24 +1,151 @@
 //! Historial del portapapeles, estilo ChromeOS (Buscar+V) — vasak-desktop#217.
 //!
-//! v1: **sólo texto** y **sólo en memoria** (no toca el disco). Un vigía
-//! (`watcher.rs`) escucha cada copia por data-control y la guarda en un anillo
-//! acotado (`store.rs`); al elegir una entrada, el escritorio se hace dueño de la
-//! selección y vuelve a servir ese texto (`source.rs`). La exclusión de secretos
-//! vive en `store::should_skip`.
+//! **Sólo texto.** Un vigía (`watcher.rs`) escucha cada copia por data-control y
+//! la guarda en un anillo acotado (`store.rs`); al elegir una entrada, el
+//! escritorio se hace dueño de la selección y vuelve a servir ese texto
+//! (`source.rs`). La exclusión de secretos vive en `store::should_skip`.
+//!
+//! Por omisión el historial **vive sólo en memoria** y se va con la sesión. Si la
+//! persona lo pide (`clipboard.persist` en `vasak.conf`), se persiste a una base
+//! SQLite propia con retención configurable (`persist.rs`, `settings.rs`,
+//! vasak-desktop#344): al arrancar se recupera y cada cambio se escribe. El
+//! filtrado de secretos ocurre aguas arriba, en el vigía, así que lo que un
+//! centinela descarta nunca se guarda ni en memoria ni en disco.
 //!
 //! La superposición que lo muestra es una superficie de capa aparte
 //! (`windows_apps/clipboard.rs`), y el atajo llega por D-Bus (`dbus_service.rs`).
 
 mod globals;
+mod persist;
+mod settings;
 pub mod source;
 pub mod store;
 pub mod watcher;
 
 pub use store::Entry;
 
-/// Arranca el vigía del portapapeles. Se llama una vez al iniciar la sesión.
-pub fn start() {
+use tauri::{AppHandle, Listener, Manager};
+
+/// Arranca el vigía del portapapeles y conecta la persistencia si la persona la
+/// pidió. Se llama una vez al iniciar la sesión.
+///
+/// Se siembra el almacén **antes** de arrancar el vigía, para que una copia que
+/// llegue durante el arranque no corra con la carga del disco.
+pub fn start(app: &AppHandle) {
+    configure_persistence(app);
+    watch_config_changes(app);
     watcher::start();
+}
+
+/// La base del historial: `<datos locales de la app>/clipboard/history.db`.
+fn db_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path()
+        .app_local_data_dir()
+        .ok()
+        .map(|dir| dir.join("clipboard").join("history.db"))
+}
+
+/// Abre la base del historial, creando su carpeta. `None` si no se pudo (sin
+/// carpeta de datos, o la base ilegible): el historial sigue en memoria.
+fn open_db(app: &AppHandle) -> Option<persist::Db> {
+    let path = db_path(app)?;
+    if let Some(parent) = path.parent() {
+        if let Err(error) = std::fs::create_dir_all(parent) {
+            crate::logger::log_warning(&format!(
+                "[portapapeles] no se pudo crear la carpeta de la base: {error}"
+            ));
+            return None;
+        }
+    }
+    match persist::Db::open(&path) {
+        Ok(db) => Some(db),
+        Err(error) => {
+            crate::logger::log_warning(&format!(
+                "[portapapeles] no se pudo abrir la base del historial: {error}"
+            ));
+            None
+        }
+    }
+}
+
+/// Borra la base y sus archivos auxiliares de SQLite. Se llama al apagar la
+/// persistencia: por privacidad, apagarla no deja el historial olvidado en disco.
+fn delete_db(app: &AppHandle) {
+    let Some(path) = db_path(app) else {
+        return;
+    };
+    for suffix in ["", "-journal", "-wal", "-shm"] {
+        let mut raw = path.clone().into_os_string();
+        raw.push(suffix);
+        let file = std::path::PathBuf::from(raw);
+        if file.exists() {
+            if let Err(error) = std::fs::remove_file(&file) {
+                crate::logger::log_warning(&format!(
+                    "[portapapeles] no se pudo borrar {}: {error}",
+                    file.display()
+                ));
+            }
+        }
+    }
+}
+
+/// Deja la persistencia como pida la configuración al arrancar: si está pedida,
+/// abre la base, carga el historial y empieza a escribir; si no, borra cualquier
+/// base que haya quedado de un opt-in anterior.
+fn configure_persistence(app: &AppHandle) {
+    let settings = settings::read_settings();
+    if !settings.persist {
+        store::disable_persistence();
+        delete_db(app);
+        return;
+    }
+    let Some(db) = open_db(app) else {
+        return;
+    };
+    let loaded = match db.load() {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            crate::logger::log_warning(&format!(
+                "[portapapeles] no se pudo leer la base; se empieza vacío: {error}"
+            ));
+            persist::Loaded::default()
+        }
+    };
+    store::enable_persistence(db, settings.retention, loaded);
+    crate::logger::log_info("[portapapeles] persistencia encendida");
+}
+
+/// Reacciona a los cambios de `vasak.conf` sin reiniciar la sesión, como el
+/// tiempo de pantalla: prende, apaga o reajusta la retención.
+fn watch_config_changes(app: &AppHandle) {
+    let handle = app.clone();
+    app.listen("config-changed", move |_| {
+        let settings = settings::read_settings();
+        match (settings.persist, store::is_persisting()) {
+            // Se prendió en caliente: adopta lo que ya está en memoria y lo vuelca,
+            // en vez de recargar del disco y perder lo recién copiado.
+            (true, false) => {
+                if let Some(db) = open_db(&handle) {
+                    store::adopt_persistence(db, settings.retention);
+                    crate::logger::log_info(
+                        "[portapapeles] persistencia encendida desde la configuración",
+                    );
+                }
+            }
+            // Se apagó: deja de escribir y borra la base.
+            (false, true) => {
+                store::disable_persistence();
+                delete_db(&handle);
+                crate::logger::log_info(
+                    "[portapapeles] persistencia apagada desde la configuración",
+                );
+            }
+            // Sigue encendida: puede haber cambiado la retención.
+            (true, true) => store::set_policy(settings.retention),
+            // Sigue apagada: nada que hacer.
+            (false, false) => {}
+        }
+    });
 }
 
 /// El historial actual, de lo más reciente a lo más viejo.

@@ -1,19 +1,53 @@
 //! El historial en memoria y su política, aislada en funciones puras.
 //!
 //! Todo lo que decide qué entra y en qué orden —descartar secretos, elegir el
-//! MIME de texto, deduplicar y acotar— vive en funciones puras, para que se
-//! prueben sin un compositor de Wayland delante. El anillo en sí es un
-//! [`VecDeque`] detrás de un mutex, global al proceso: lo llena el vigía
-//! (`watcher.rs`) y lo leen los comandos. **Nunca toca el disco** (vasak-desktop#217,
-//! v1): al cerrar la sesión el proceso muere y con él el historial.
+//! MIME de texto, deduplicar, acotar y podar por antigüedad— vive en funciones
+//! puras, para que se prueben sin un compositor de Wayland ni SQLite delante. El
+//! anillo en sí es un [`VecDeque`] detrás de un mutex, global al proceso: lo
+//! llena el vigía (`watcher.rs`) y lo leen los comandos.
+//!
+//! Por omisión el historial **vive sólo en memoria** y muere con la sesión
+//! (vasak-desktop#217, v1). Si la persona lo pide (`clipboard.persist`), el
+//! almacén gana un sumidero a disco (`persist.rs`): cada cambio se escribe a una
+//! base SQLite propia y al arrancar se recupera (vasak-desktop#344). El almacén
+//! en memoria sigue siendo la autoridad; el disco es un espejo. La persistencia
+//! es opt-in porque guardar el portapapeles es sensible.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::{LazyLock, Mutex};
 
 use serde::Serialize;
 
-/// Cuántas entradas se guardan (vasak-desktop#217, v1).
+use crate::clipboard::persist;
+
+/// Cuántas entradas se guardan por omisión (vasak-desktop#217, v1). Con la
+/// persistencia apagada el almacén usa este tope; encendida, el que diga la
+/// configuración (`clipboard.retentionCount`), que arranca en este mismo valor.
 pub const CAPACITY: usize = 25;
+
+/// La política de retención: cuántas entradas no fijadas se conservan y hasta
+/// qué antigüedad (vasak-desktop#344).
+///
+/// Es lo único que la persistencia necesita de la configuración. Las fijadas
+/// quedan siempre exentas de las dos podas. Por omisión, el tope de la v1 y sin
+/// límite de tiempo, para que el almacén en memoria se comporte igual que antes
+/// cuando nadie configuró nada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetentionPolicy {
+    /// Cuántas entradas no fijadas se conservan como mucho (poda por cantidad).
+    pub cap: usize,
+    /// Antigüedad máxima en días; `0` apaga la poda por tiempo.
+    pub max_age_days: u64,
+}
+
+impl Default for RetentionPolicy {
+    fn default() -> Self {
+        Self {
+            cap: CAPACITY,
+            max_age_days: 0,
+        }
+    }
+}
 
 /// No se guarda un pegado más grande que esto: un historial en memoria no es
 /// lugar para un archivo entero pegado como texto, y leer sin tope deja que
@@ -151,6 +185,40 @@ pub fn prune(ring: &mut VecDeque<Entry>, cap: usize) {
     }
 }
 
+/// Cuántos milisegundos tiene un día. Separado para que la poda por antigüedad y
+/// sus pruebas hablen el mismo idioma.
+const MS_PER_DAY: u64 = 86_400_000;
+
+/// Descarta las entradas **no fijadas** más viejas que `max_age_days` según
+/// `now` (ms desde la época). `max_age_days == 0` apaga la poda: no descarta
+/// nada por tiempo. Las fijadas quedan exentas, igual que en el tope por cantidad
+/// (vasak-desktop#348): el corte acota el historial corriente, no lo que la
+/// persona eligió conservar. Devuelve si el anillo cambió.
+///
+/// Una entrada sin fecha fiable (`created == 0`, el reloj puesto antes de la
+/// época) cuenta como muy vieja y cae bajo cualquier límite de tiempo; es el
+/// mismo criterio con que la vista la agrupa en «Antes» (vasak-desktop#349).
+pub fn drop_expired(ring: &mut VecDeque<Entry>, max_age_days: u64, now: u64) -> bool {
+    if max_age_days == 0 {
+        return false;
+    }
+    let cutoff = now.saturating_sub(max_age_days.saturating_mul(MS_PER_DAY));
+    let before = ring.len();
+    ring.retain(|entry| entry.pinned || entry.created >= cutoff);
+    ring.len() != before
+}
+
+/// Aplica la retención entera —primero por antigüedad, después por cantidad— con
+/// la política dada y el instante `now`. Es lo que corre al cargar del disco y
+/// cada vez que cambia la configuración de retención. Devuelve si el anillo
+/// cambió.
+pub fn apply_retention(ring: &mut VecDeque<Entry>, policy: &RetentionPolicy, now: u64) -> bool {
+    let aged = drop_expired(ring, policy.max_age_days, now);
+    let before = ring.len();
+    prune(ring, policy.cap);
+    aged || ring.len() != before
+}
+
 /// Guarda `text` salvo que esté en la tumba. Devuelve si el anillo cambió.
 ///
 /// La tumba (vasak-desktop#348) son los textos que la persona borró a mano: no
@@ -207,18 +275,42 @@ pub fn remove(ring: &mut VecDeque<Entry>, hidden: &mut HashSet<String>, id: u64)
 struct Store {
     ring: VecDeque<Entry>,
     next_id: u64,
-    /// Los textos que la persona borró a mano: no se vuelven a guardar mientras
-    /// dure la sesión (vasak-desktop#348). Vive en memoria con el historial, que
-    /// tampoco toca el disco (vasak-desktop#217).
+    /// Los textos que la persona borró a mano: no se vuelven a guardar
+    /// (vasak-desktop#348). Con la persistencia encendida también se guarda en
+    /// disco (`persist.rs`), para que un borrado **no resucite** tras reiniciar.
     ///
     /// A diferencia del anillo, esta tumba **no tiene tope**: cada borrado de un
     /// texto distinto guarda su texto completo hasta `clear()` o el cierre de la
     /// sesión. Es a propósito: ponerle un tope y descartar los más viejos dejaría
     /// resucitar lo que la persona borró, que es justo lo que la tumba evita. El
     /// crecimiento lo acota el uso —un borrado por texto distinto, a mano—, no un
-    /// límite. Es texto en claro de un borrado que sigue en RAM: aceptable porque
-    /// todo el historial ya lo es, y se va con la sesión.
+    /// límite.
     hidden: HashSet<String>,
+    /// La retención en vigor. Por omisión, la de la v1 en memoria
+    /// ([`RetentionPolicy::default`]); con la persistencia encendida, la que diga
+    /// la configuración.
+    policy: RetentionPolicy,
+    /// El sumidero a disco, o `None` si el historial es efímero (lo normal). Vive
+    /// detrás del mismo mutex que el anillo, así que una sola hebra lo toca por
+    /// vez: cada mutación del anillo se escribe acá en el acto (write-through).
+    db: Option<persist::Db>,
+}
+
+impl Store {
+    /// Vuelca el estado actual al disco, si hay dónde. Un fallo de escritura no
+    /// pierde lo que está en memoria —el anillo sigue siendo correcto— ni tira el
+    /// escritorio: se registra y se sigue. El espejo se recompone en el próximo
+    /// cambio.
+    fn save(&mut self) {
+        let Store {
+            ring, hidden, db, ..
+        } = self;
+        if let Some(db) = db.as_mut() {
+            if let Err(error) = db.save(ring, hidden) {
+                log::warn!("[portapapeles] no se pudo persistir el historial: {error}");
+            }
+        }
+    }
 }
 
 static STORE: LazyLock<Mutex<Store>> = LazyLock::new(|| {
@@ -226,12 +318,15 @@ static STORE: LazyLock<Mutex<Store>> = LazyLock::new(|| {
         ring: VecDeque::new(),
         next_id: 0,
         hidden: HashSet::new(),
+        policy: RetentionPolicy::default(),
+        db: None,
     })
 });
 
 fn lock() -> std::sync::MutexGuard<'static, Store> {
     // Un pánico con el mutex tomado no deja el historial en un estado a medias:
-    // es un `VecDeque` y un contador. Mejor seguir que arrastrar el veneno.
+    // es un `VecDeque`, un contador y un espejo que se reescribe entero. Mejor
+    // seguir que arrastrar el veneno.
     STORE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -255,20 +350,31 @@ fn now_ms() -> u64 {
 pub fn remember(text: String) {
     let mut guard = lock();
     let store = &mut *guard;
-    admit(
+    let now = now_ms();
+    let mut changed = admit(
         &mut store.ring,
         &store.hidden,
         text,
-        CAPACITY,
+        store.policy.cap,
         &mut store.next_id,
-        now_ms(),
+        now,
     );
+    // Una copia nueva es también la ocasión de echar lo que venció por tiempo.
+    changed |= drop_expired(&mut store.ring, store.policy.max_age_days, now);
+    if changed {
+        store.save();
+    }
 }
 
 /// Fija o suelta la entrada `id`. Devuelve si existía.
 pub fn set_pin(id: u64, pinned: bool) -> bool {
     let mut guard = lock();
-    set_pinned(&mut guard.ring, id, pinned, CAPACITY)
+    let store = &mut *guard;
+    let changed = set_pinned(&mut store.ring, id, pinned, store.policy.cap);
+    if changed {
+        store.save();
+    }
+    changed
 }
 
 /// Borra la entrada `id` y la entierra para que no reaparezca si la fuente la
@@ -276,7 +382,11 @@ pub fn set_pin(id: u64, pinned: bool) -> bool {
 pub fn forget(id: u64) -> bool {
     let mut guard = lock();
     let store = &mut *guard;
-    remove(&mut store.ring, &mut store.hidden, id)
+    let changed = remove(&mut store.ring, &mut store.hidden, id);
+    if changed {
+        store.save();
+    }
+    changed
 }
 
 /// Una copia del historial, de la más reciente a la más vieja.
@@ -300,6 +410,74 @@ pub fn clear() {
     let mut guard = lock();
     guard.ring.clear();
     guard.hidden.clear();
+    // Con persistencia, el borrón también vacía el disco.
+    guard.save();
+}
+
+// ── Control de la persistencia (vasak-desktop#344) ───────────────────────────
+//
+// Lo llama `mod.rs` desde el `setup` y al cambiar la configuración. El almacén en
+// memoria es la autoridad; estas funciones conectan o desconectan el espejo a
+// disco y mantienen la retención al día.
+
+/// Enciende la persistencia **sembrando el almacén con lo del disco**.
+///
+/// Es el camino de arranque: el anillo está vacío, así que se lo reemplaza por lo
+/// cargado de la base, se aplica la retención (por si bajó el tope o venció algo
+/// estando apagado el escritorio) y se vuelve a volcar, para que el disco quede
+/// igual que la memoria.
+pub fn enable_persistence(db: persist::Db, policy: RetentionPolicy, loaded: persist::Loaded) {
+    let mut guard = lock();
+    let store = &mut *guard;
+    store.ring = loaded.ring;
+    store.hidden = loaded.hidden;
+    store.next_id = loaded.next_id;
+    store.policy = policy;
+    store.db = Some(db);
+    apply_retention(&mut store.ring, &store.policy, now_ms());
+    store.save();
+}
+
+/// Enciende la persistencia **adoptando lo que ya está en memoria**.
+///
+/// Es el camino de encenderla en caliente (la persona la prende en
+/// Configuración): se conserva el historial de la sesión y se lo vuelca a la base
+/// —creándola o pisando una vieja—, en vez de recargar del disco y perder lo
+/// recién copiado.
+pub fn adopt_persistence(db: persist::Db, policy: RetentionPolicy) {
+    let mut guard = lock();
+    let store = &mut *guard;
+    store.policy = policy;
+    store.db = Some(db);
+    apply_retention(&mut store.ring, &store.policy, now_ms());
+    store.save();
+}
+
+/// Apaga la persistencia: deja de escribir y vuelve a la retención efímera. No
+/// toca lo que está en memoria (la vista no se vacía); el archivo lo borra quien
+/// llama, aparte, por privacidad.
+pub fn disable_persistence() {
+    let mut guard = lock();
+    guard.db = None;
+    guard.policy = RetentionPolicy::default();
+}
+
+/// Cambia la retención con la persistencia encendida, la reaplica y vuelca. Sin
+/// persistencia no hace nada: el tope efímero no se configura.
+pub fn set_policy(policy: RetentionPolicy) {
+    let mut guard = lock();
+    let store = &mut *guard;
+    if store.db.is_none() {
+        return;
+    }
+    store.policy = policy;
+    apply_retention(&mut store.ring, &store.policy, now_ms());
+    store.save();
+}
+
+/// Si ahora mismo el historial se está escribiendo a disco.
+pub fn is_persisting() -> bool {
+    lock().db.is_some()
 }
 
 #[cfg(test)]

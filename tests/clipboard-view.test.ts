@@ -789,8 +789,9 @@ describe('el backend y los textos', () => {
 		]) {
 			expect(lib, command).toContain(command);
 		}
-		// El vigía arranca al iniciar la sesión.
-		expect(lib).toContain('clipboard::start();');
+		// El vigía arranca al iniciar la sesión (y conecta la persistencia, por eso
+		// recibe el handle de la app — vasak-desktop#344).
+		expect(lib).toContain('clipboard::start(&handle);');
 	});
 
 	test('el atajo entra por el brazo de D-Bus', () => {
