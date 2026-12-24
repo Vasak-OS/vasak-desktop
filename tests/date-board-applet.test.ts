@@ -58,7 +58,10 @@ describe('el tablero de fecha', () => {
 
 	test('el clima resalta ahora y hoy en la zona del lugar; el calendario sigue con la máquina (#357)', () => {
 		expect(VIEW).toContain('placeNow(forecast.value, now.value)');
-		expect(VIEW).toContain('toIsoDate(weatherNow.value)');
+		expect(VIEW).toContain('wallDate(weatherNow.value)');
+		// El calendario, los eventos y el reloj grande siguen con la máquina.
+		expect(VIEW).toContain(':today="today"');
+		expect(VIEW).toContain(':now="now"');
 		expect(VIEW).toMatch(/upcomingHours\([^)]*weatherNow\.value/);
 		expect(VIEW).toMatch(/dayWeather\([^)]*weatherNow\.value/);
 	});

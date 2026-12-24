@@ -76,7 +76,9 @@ describe('el widget de clima, como el clima del tablero de fecha', () => {
 
 	test('ahora y hoy salen de la zona del lugar, no del reloj de la máquina (#357)', () => {
 		expect(WEATHER).toContain('placeNow(forecast.value, now.value)');
-		expect(WEATHER).toContain('toIsoDate(weatherNow.value)');
+		expect(WEATHER).toContain('wallDate(weatherNow.value)');
+		// Si el día elegido no está en el pronóstico de la ciudad actual, cae a hoy.
+		expect(WEATHER).toContain('days.value.includes(selected.value)');
 		expect(WEATHER).toContain('dayWeather(forecast.value, weatherDay.value, weatherNow.value)');
 	});
 
