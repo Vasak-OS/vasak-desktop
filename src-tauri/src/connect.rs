@@ -283,6 +283,34 @@ pub async fn connect_list_peers(app: AppHandle) -> Vec<ConnectPeer> {
         .collect()
 }
 
+/// Whether a paired phone may drive this machine's keyboard and mouse.
+///
+/// `"unset"`, `"granted"` or `"revoked"`; the daemon answers `"unset"` for a
+/// peer it does not know. Read-only. The error is passed through: a switch
+/// drawn from a failed read would claim an access state nobody checked.
+#[tauri::command]
+pub async fn connect_peer_input_access(
+    app: AppHandle,
+    device_id: String,
+) -> Result<String, String> {
+    call(&app, "PeerInputAccess", &(device_id,)).await
+}
+
+/// Lets this paired phone control the keyboard and mouse.
+///
+/// The error is passed through, like the other commands that run because a
+/// switch was pressed: a switch that silently goes back to off explains nothing.
+#[tauri::command]
+pub async fn connect_enable_input(app: AppHandle, device_id: String) -> Result<bool, String> {
+    call(&app, "EnableInput", &(device_id,)).await
+}
+
+/// Takes that access away. The daemon keeps it revoked until it is enabled again.
+#[tauri::command]
+pub async fn connect_revoke_input(app: AppHandle, device_id: String) -> Result<bool, String> {
+    call(&app, "RevokeInput", &(device_id,)).await
+}
+
 /// Asks to pair with a discovered peer. Both screens then show the same code.
 /// `false` means the peer's address was not known to try it.
 #[tauri::command]

@@ -6,6 +6,9 @@ import { defineComponent, h } from 'vue';
 
 export const ConnectAppButton = defineComponent({ name: 'ConnectAppButton', render: () => h('i') });
 
+/** El interruptor de teclado y mouse por teléfono: otra prueba lo cubre, acá sólo no debe estorbar. */
+export const ConnectPeerInput = defineComponent({ name: 'ConnectPeerInput', render: () => h('i') });
+
 /** El aviso de verdad lo pone la prueba (compilado con `loadComponent`) antes de montar la vista. */
 export const realPrompt = { component: null as unknown };
 

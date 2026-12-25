@@ -102,3 +102,11 @@ export interface ConnectPairingRequest {
 	name: string;
 	verification: string;
 }
+
+/**
+ * Whether a paired phone may drive the keyboard and mouse of this machine.
+ *
+ * `unset` means nobody decided yet (the daemon also answers it for a peer it
+ * does not know); `revoked` is a decision that sticks until it is enabled again.
+ */
+export type ConnectInputAccess = 'unset' | 'granted' | 'revoked';
