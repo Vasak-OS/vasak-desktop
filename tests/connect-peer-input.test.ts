@@ -212,11 +212,14 @@ describe('cuando falla la lectura', () => {
 		view.unmount();
 	});
 
-	test('si falla en la primera lectura el interruptor queda apagado (nunca prendido)', async () => {
+	test('si falla en la primera lectura el interruptor queda apagado y deshabilitado (nunca prendido ni accionable)', async () => {
 		state.peers = [peer('a', 'Ana')];
 		state.access = { a: new Error('sin demonio') };
 		const view = await open();
 		expect(isOn(switchOf(view, 'Ana'))).toBe(false);
+		// Acceso desconocido: no se muestra un OFF accionable que llamaría a
+		// EnableInput sobre un estado que nadie leyó; queda deshabilitado con su error.
+		expect(switchOf(view, 'Ana').attributes('disabled')).toBeDefined();
 		expect(view.text()).toContain('sin demonio');
 		view.unmount();
 	});

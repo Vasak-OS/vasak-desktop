@@ -98,6 +98,9 @@ export const revokeConnectInput = async (deviceId: string) => {
 
 export const useSharedEvent = (event: string, handler: () => unknown) => {
 	(state.handlers[event] ??= []).push(handler);
+	// El real devuelve `{ ready }`, que resuelve cuando el listener quedó
+	// enganchado; en el doble el enganche es sincrónico, así que ya está listo.
+	return { ready: Promise.resolve() };
 };
 
 export const logError = () => {};

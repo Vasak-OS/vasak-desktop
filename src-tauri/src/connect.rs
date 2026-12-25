@@ -285,6 +285,15 @@ fn second_screen_caller_allowed(label: &str) -> bool {
     label.starts_with("control_center") || label == "connect"
 }
 
+/// Sólo la ventana `connect` dibuja el toggle de entrada del KVM. Como los
+/// comandos de app no pasan por la ACL de capabilities (ver
+/// [`second_screen_caller_allowed`]), el filtro por ventana se hace acá a mano.
+/// A diferencia de la segunda pantalla, el centro de control no muestra este
+/// toggle: conceder o revocar la entrada queda sólo en `connect`.
+fn input_caller_allowed(label: &str) -> bool {
+    label == "connect"
+}
+
 /// What the second-screen bridge is doing.
 ///
 /// The error is passed through, like [`connect_webcam_state`]: an empty state
@@ -376,13 +385,27 @@ pub async fn connect_peer_input_access(
 /// The error is passed through, like the other commands that run because a
 /// switch was pressed: a switch that silently goes back to off explains nothing.
 #[tauri::command]
-pub async fn connect_enable_input(app: AppHandle, device_id: String) -> Result<bool, String> {
+pub async fn connect_enable_input(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    device_id: String,
+) -> Result<bool, String> {
+    if !input_caller_allowed(window.label()) {
+        return Err("origen no autorizado".into());
+    }
     call(&app, "EnableInput", &(device_id,)).await
 }
 
 /// Takes that access away. The daemon keeps it revoked until it is enabled again.
 #[tauri::command]
-pub async fn connect_revoke_input(app: AppHandle, device_id: String) -> Result<bool, String> {
+pub async fn connect_revoke_input(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    device_id: String,
+) -> Result<bool, String> {
+    if !input_caller_allowed(window.label()) {
+        return Err("origen no autorizado".into());
+    }
     call(&app, "RevokeInput", &(device_id,)).await
 }
 
@@ -599,6 +622,17 @@ mod tests {
     #[test]
     fn la_ventana_del_asistente_no_maneja_la_segunda_pantalla() {
         assert!(!second_screen_caller_allowed("assistant"));
+    }
+
+    #[test]
+    fn solo_connect_concede_o_revoca_la_entrada() {
+        use super::input_caller_allowed;
+        assert!(input_caller_allowed("connect"));
+        // El centro de control sí maneja la segunda pantalla, pero no el toggle
+        // de entrada; la ventana del asistente, ninguno.
+        assert!(!input_caller_allowed("control_center"));
+        assert!(!input_caller_allowed("control_center_detail"));
+        assert!(!input_caller_allowed("assistant"));
     }
 
     #[test]

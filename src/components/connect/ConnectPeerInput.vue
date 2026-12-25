@@ -153,8 +153,14 @@ const toggle = async (peer: ConnectPeer, turnOn: boolean) => {
 	if (id in busy.value) busy.value[id] = false;
 };
 
-onMounted(refresh);
-useSharedEvent('connect-peers-changed', refresh);
+// El listener nativo se engancha de forma asíncrona. Se espera a que esté listo
+// antes del primer refresh: así un teléfono que se parea entre la foto inicial y
+// el enganche no pierde su `connect-peers-changed` y su control no queda oculto.
+const { ready } = useSharedEvent('connect-peers-changed', refresh);
+onMounted(async () => {
+	await ready;
+	await refresh();
+});
 </script>
 
 <template>
@@ -166,7 +172,7 @@ useSharedEvent('connect-peers-changed', refresh);
         <SwitchToggle
           :label="t('views.connect.inputSwitch').replace('{0}', peer.name)"
           :model-value="inputSwitchOn(access[peer.device_id] ?? 'unset')"
-          :disabled="busy[peer.device_id]"
+          :disabled="busy[peer.device_id] || access[peer.device_id] === undefined"
           @update:model-value="(value) => toggle(peer, value)"
         />
       </SettingRow>
