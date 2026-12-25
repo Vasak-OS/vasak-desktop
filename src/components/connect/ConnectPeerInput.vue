@@ -122,6 +122,23 @@ const refresh = async () => {
 	}
 };
 
+// Relee el estado de un teléfono y lo escribe, salvo que otra operación sobre el
+// mismo teléfono lo haya invalidado (token stale) o el teléfono ya no esté. La
+// usan la relectura final del toggle y el reintento manual.
+const rereadInto = async (id: string) => {
+	const token = bumpToken(id);
+	const read = await readAccess(id);
+	// Sólo se escribe si el teléfono sigue en la lista y nadie más lo tocó.
+	if (token === idTokens.get(id) && peers.value.some((p) => p.device_id === id)) {
+		if ('access' in read) {
+			access.value[id] = read.access;
+			readErrors.value[id] = '';
+		} else {
+			readErrors.value[id] = read.error;
+		}
+	}
+};
+
 /**
  * El estado del interruptor lo dice siempre el demonio: no hay estado
  * optimista. Si prender o apagar falla o no se aplicó, se ve el error; si la
@@ -139,17 +156,7 @@ const toggle = async (peer: ConnectPeer, turnOn: boolean) => {
 	} catch (reason) {
 		actionErrors.value[id] = String(reason);
 	}
-	const token = bumpToken(id);
-	const read = await readAccess(id);
-	// Sólo se escribe si el teléfono sigue en la lista y nadie más lo tocó.
-	if (token === idTokens.get(id) && peers.value.some((p) => p.device_id === id)) {
-		if ('access' in read) {
-			access.value[id] = read.access;
-			readErrors.value[id] = '';
-		} else {
-			readErrors.value[id] = read.error;
-		}
-	}
+	await rereadInto(id);
 	if (id in busy.value) busy.value[id] = false;
 };
 
@@ -160,16 +167,7 @@ const retry = async (peer: ConnectPeer) => {
 	const id = peer.device_id;
 	if (busy.value[id]) return;
 	busy.value[id] = true;
-	const token = bumpToken(id);
-	const read = await readAccess(id);
-	if (token === idTokens.get(id) && peers.value.some((p) => p.device_id === id)) {
-		if ('access' in read) {
-			access.value[id] = read.access;
-			readErrors.value[id] = '';
-		} else {
-			readErrors.value[id] = read.error;
-		}
-	}
+	await rereadInto(id);
 	if (id in busy.value) busy.value[id] = false;
 };
 
