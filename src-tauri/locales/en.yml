@@ -119,6 +119,7 @@ views:
     inputSwitch: "Control the pointer from {0}"
     inputHint: Allow this phone to control the pointer on this computer.
     inputNotApplied: The change was not applied. Try again.
+    inputRetry: Retry
     secondScreen: Second screen
     secondScreenStop: Disconnect
     secondScreenActive: "Extended display on {0} ({1}) · {2}×{3}"

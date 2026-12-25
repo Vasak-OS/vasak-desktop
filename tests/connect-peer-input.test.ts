@@ -45,6 +45,17 @@ const switchOf = (view: ReturnType<typeof mount>, name: string) => {
 };
 const isOn = (el: ReturnType<ReturnType<typeof mount>['find']>) => el.attributes('aria-checked') === 'true';
 
+/** El botón de reintento de la fila de ese teléfono (aparece cuando el acceso es desconocido). */
+const retryOf = (view: ReturnType<typeof mount>, name: string) => {
+	const label = view.findAll('span').find((s) => s.text() === name);
+	const container = label?.element.closest('.\\@container');
+	const button = container
+		? Array.from(container.querySelectorAll('button')).find((b) => /inputRetry/.test(b.textContent ?? ''))
+		: undefined;
+	if (!button) throw new Error(`no hay un botón de reintento para «${name}»`);
+	return new DOMWrapper(button);
+};
+
 describe('qué filas se dibujan', () => {
 	test('sólo muestra los pares vinculados', async () => {
 		state.peers = [peer('a', 'Pixel de Ana'), peer('b', 'Galaxy de Beto', false)];
@@ -212,15 +223,30 @@ describe('cuando falla la lectura', () => {
 		view.unmount();
 	});
 
-	test('si falla en la primera lectura el interruptor queda apagado y deshabilitado (nunca prendido ni accionable)', async () => {
+	test('si falla en la primera lectura no hay interruptor accionable: se ofrece reintentar y se ve el error', async () => {
 		state.peers = [peer('a', 'Ana')];
 		state.access = { a: new Error('sin demonio') };
 		const view = await open();
-		expect(isOn(switchOf(view, 'Ana'))).toBe(false);
-		// Acceso desconocido: no se muestra un OFF accionable que llamaría a
-		// EnableInput sobre un estado que nadie leyó; queda deshabilitado con su error.
-		expect(switchOf(view, 'Ana').attributes('disabled')).toBeDefined();
+		// Acceso desconocido: no se dibuja un interruptor en OFF que afirmaría un
+		// «no concedido» que nadie leyó; en su lugar, un botón para releer.
+		expect(view.findAll('[role="switch"]')).toHaveLength(0);
+		expect(retryOf(view, 'Ana')).toBeDefined();
 		expect(view.text()).toContain('sin demonio');
+		view.unmount();
+	});
+
+	test('reintentar relee ese teléfono y, si ahora lee bien, aparece el interruptor con el estado leído', async () => {
+		state.peers = [peer('a', 'Ana')];
+		state.access = { a: new Error('sin demonio') };
+		const view = await open();
+		expect(view.findAll('[role="switch"]')).toHaveLength(0);
+		// El demonio ya contesta: al reintentar aparece el interruptor con `granted`.
+		state.access = { a: 'granted' };
+		await retryOf(view, 'Ana').trigger('click');
+		await flushPromises();
+		expect(view.findAll('[role="switch"]')).toHaveLength(1);
+		expect(isOn(switchOf(view, 'Ana'))).toBe(true);
+		expect(view.text()).not.toContain('sin demonio');
 		view.unmount();
 	});
 });
@@ -490,7 +516,7 @@ describe('poda de teléfonos que se fueron', () => {
 		view.unmount();
 	});
 
-	test('un teléfono que desaparece no conserva su acceso: si vuelve y falla la lectura queda apagado', async () => {
+	test('un teléfono que desaparece no conserva su acceso: si vuelve y falla la lectura queda en desconocido, no en `granted`', async () => {
 		state.peers = [peer('a', 'Ana'), peer('b', 'Beto')];
 		state.access = { a: 'granted', b: 'granted' };
 		const view = await open();
@@ -499,7 +525,10 @@ describe('poda de teléfonos que se fueron', () => {
 		state.peers = [peer('a', 'Ana'), peer('b', 'Beto')];
 		state.access = { a: 'granted', b: new Error('caída') };
 		await fire();
-		expect(isOn(switchOf(view, 'Beto'))).toBe(false);
+		// Beto no resucita su `granted`: su acceso es desconocido, así que su fila
+		// no dibuja un interruptor sino el botón de reintento. Ana sigue con el suyo.
+		expect(view.findAll('[role="switch"]')).toHaveLength(1);
+		expect(retryOf(view, 'Beto')).toBeDefined();
 		view.unmount();
 	});
 });

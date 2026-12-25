@@ -13,7 +13,7 @@
  * dibujado con un estado inventado dice algo que nadie comprobó.
  */
 import { useI18n } from '@vasakgroup/tauri-plugin-i18n';
-import { SettingRow, SwitchToggle } from '@vasakgroup/vue-libvasak';
+import { ActionButton, SettingRow, SwitchToggle } from '@vasakgroup/vue-libvasak';
 import { onMounted, type Ref, ref } from 'vue';
 import type { ConnectInputAccess, ConnectPeer } from '@/interfaces/connect';
 import {
@@ -153,6 +153,26 @@ const toggle = async (peer: ConnectPeer, turnOn: boolean) => {
 	if (id in busy.value) busy.value[id] = false;
 };
 
+// Relee el estado de un solo teléfono a pedido. La lectura normal sólo pasa al
+// montar y ante `connect-peers-changed`, así que un estado que no se pudo leer
+// necesita una forma de reintentar sin esperar a que la lista cambie.
+const retry = async (peer: ConnectPeer) => {
+	const id = peer.device_id;
+	if (busy.value[id]) return;
+	busy.value[id] = true;
+	const token = bumpToken(id);
+	const read = await readAccess(id);
+	if (token === idTokens.get(id) && peers.value.some((p) => p.device_id === id)) {
+		if ('access' in read) {
+			access.value[id] = read.access;
+			readErrors.value[id] = '';
+		} else {
+			readErrors.value[id] = read.error;
+		}
+	}
+	if (id in busy.value) busy.value[id] = false;
+};
+
 // El listener nativo se engancha de forma asíncrona. Se espera a que esté listo
 // antes del primer refresh: así un teléfono que se parea entre la foto inicial y
 // el enganche no pierde su `connect-peers-changed` y su control no queda oculto.
@@ -169,7 +189,19 @@ onMounted(async () => {
     <p class="text-body-xs text-tx-muted">{{ t('views.connect.inputHint') }}</p>
     <div v-for="peer in peers" :key="peer.device_id" class="flex min-w-0 flex-col gap-1">
       <SettingRow :label="peer.name">
+        <!-- Estado desconocido: no se pudo leer y no hay uno previo. No se dibuja
+             un interruptor en OFF, que afirmaría un «no concedido» que nadie
+             comprobó; se ofrece releer. -->
+        <ActionButton
+          v-if="access[peer.device_id] === undefined && readErrors[peer.device_id]"
+          :label="t('views.connect.inputRetry')"
+          variant="ghost"
+          size="sm"
+          :disabled="busy[peer.device_id]"
+          @click="retry(peer)"
+        />
         <SwitchToggle
+          v-else
           :label="t('views.connect.inputSwitch').replace('{0}', peer.name)"
           :model-value="inputSwitchOn(access[peer.device_id] ?? 'unset')"
           :disabled="busy[peer.device_id] || access[peer.device_id] === undefined"
