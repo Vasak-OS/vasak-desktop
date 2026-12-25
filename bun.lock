@@ -21,7 +21,7 @@
         "@vasakgroup/plugin-vsk-journal": "^2.0.2",
         "@vasakgroup/plugin-vsk-store": "^0.4.1",
         "@vasakgroup/tauri-plugin-i18n": "^2.3.2",
-        "@vasakgroup/vue-libvasak": "^2.24.1",
+        "@vasakgroup/vue-libvasak": "^2.26.0",
         "pinia": "^3.0.4",
         "vue": "^3.5.48",
         "vue-router": "^5.7.7",
@@ -296,7 +296,7 @@
 
     "@vasakgroup/tauri-plugin-i18n": ["@vasakgroup/tauri-plugin-i18n@2.3.2", "", { "dependencies": { "@tauri-apps/api": "^2.13.0" }, "peerDependencies": { "vue": "^3.0.0" }, "optionalPeers": ["vue"] }, "sha512-Fpj5Y2Sqq9AgVeNIjr9Kk++m0csXKdtgifzTmS5RWiCzI1XEh5/YvQGFZhAa9BzwUFOJvwU0cF3HWSoKlnqL5Q=="],
 
-    "@vasakgroup/vue-libvasak": ["@vasakgroup/vue-libvasak@2.24.1", "", { "peerDependencies": { "@tauri-apps/api": "^2.0.0", "@vasakgroup/plugin-config-manager": "^2.0.0", "@vasakgroup/plugin-vicons": "^2.0.0", "@vasakgroup/tauri-plugin-i18n": "^2.3.0", "vue": "^3.0.0" } }, "sha512-bckT+3CndZIDBUafg7bXBH8qlkn+dHn2EAzt6h3jpSfzatfEXYktvv+Myd76v9e90nybRogUGL8phLDZknSqzg=="],
+    "@vasakgroup/vue-libvasak": ["@vasakgroup/vue-libvasak@2.26.0", "", { "peerDependencies": { "@tauri-apps/api": "^2.0.0", "@vasakgroup/plugin-config-manager": "^2.0.0", "@vasakgroup/plugin-vicons": "^2.0.0", "@vasakgroup/tauri-plugin-i18n": "^2.3.0", "vue": "^3.0.0" } }, "sha512-cxlQ27cEU5SxTa+ESd7jrECskUYXUkewUqqFLJJKvRk3rk3a1ZODZEfLmHkVFVQ6hGZ7vVzYB5HEnFBj+SVCHA=="],
 
     "@vitejs/plugin-vue": ["@vitejs/plugin-vue@6.1.2", "", { "dependencies": { "@rolldown/pluginutils": "^1.1.2" }, "peerDependencies": { "vite": "^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0", "vue": "^3.2.25 || ^3.6.0-rc.15" } }, "sha512-y8jggAgWIHNKA9/L15iEosqYrxIev4pj2akrYMfJ2VSLpLjRSJOakEj36g/QF1pxwN+I68B1PfayJ6kPREBdAA=="],
 
