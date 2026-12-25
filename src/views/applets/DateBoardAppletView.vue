@@ -355,6 +355,7 @@ useSharedEvent(CALENDAR_CHANGED, () => {
             <HourlyForecast
               :hours="arc.hours"
               :current="arc.current"
+              :utc-offset-seconds="arc.utcOffsetSeconds"
               :hour12="false"
               :label="t('views.dateBoard.hourly')">
               <ClockDisplay size="lg" seconds small-seconds :hour12="false" />

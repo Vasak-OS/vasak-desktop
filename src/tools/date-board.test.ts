@@ -13,7 +13,7 @@
 process.env.TZ = 'America/Argentina/Buenos_Aires';
 
 import { describe, expect, test } from 'bun:test';
-import { entriesOn, markedDates, toIsoDate } from '@vasakgroup/vue-libvasak';
+import { entriesOn, type ForecastHour, markedDates, toIsoDate } from '@vasakgroup/vue-libvasak';
 import type { CalendarOccurrence } from '@/services/calendar.service';
 import {
 	ARC_HOURS,
@@ -31,6 +31,7 @@ import {
 	weatherIcon,
 	weatherRings,
 } from '@/tools/date-board';
+import { hourLabel } from '../../tests/support/hour-label';
 
 const occurrence = (extra: Partial<CalendarOccurrence> = {}): CalendarOccurrence => ({
 	event_id: 'cuenta/7',
@@ -167,21 +168,28 @@ function forecast(): ForecastData {
 const here = (...parts: [number, number, number, number?, number?]): Date =>
 	placeNow(null, new Date(...parts));
 
+/** Las etiquetas que verá quien usa el sistema: `HourlyForecast` las formatea con este mismo helper. */
+const labelsOf = (hours: ForecastHour[], utcOffsetSeconds: number): string[] =>
+	hours.map((hour) => hourLabel(hour.time, utcOffsetSeconds));
+
 describe('el arco de las próximas horas', () => {
 	test('empieza en la hora en curso, que es la resaltada, y sigue seis más', () => {
-		const { hours, current } = upcomingHours(forecast(), here(2026, 2, 22, 22, 41), (code) =>
-			code === 0 ? 'Despejado' : 'Lluvia'
+		const { hours, current, utcOffsetSeconds } = upcomingHours(
+			forecast(),
+			here(2026, 2, 22, 22, 41),
+			(code) => (code === 0 ? 'Despejado' : 'Lluvia')
 		);
 
 		expect(hours).toHaveLength(ARC_HOURS);
 		expect(ARC_HOURS).toBe(7);
 		expect(current).toBe(0);
-		expect(new Date(hours[0]?.time ?? 0).getHours()).toBe(22);
+		expect(labelsOf(hours, utcOffsetSeconds)[0]).toBe('22:00');
 		expect(hours[0]?.temperature).toBe(22);
 		expect(hours[0]?.description).toBe('Despejado');
 		// De noche, el icono de noche; y pasada la medianoche, el día siguiente.
 		expect(hours[0]?.icon).toBe('weather-clear-night');
-		expect(new Date(hours[2]?.time ?? 0).getDate()).toBe(23);
+		expect(labelsOf(hours, utcOffsetSeconds)[2]).toBe('00:00');
+		expect(hours[2]?.temperature).toBe(24);
 		expect(hours[2]?.description).toBe('Lluvia');
 	});
 
@@ -195,12 +203,10 @@ describe('el arco de las próximas horas', () => {
 			daily: { time: ['2026-03-22'], temperature_2m_max: [12] },
 		};
 
-		expect(upcomingHours(old, here(2026, 2, 22, 22))).toEqual({ hours: [], current: null });
-		expect(upcomingHours(forecast(), here(2026, 2, 25, 10))).toEqual({
-			hours: [],
-			current: null,
-		});
-		expect(upcomingHours(null, here(2026, 2, 22))).toEqual({ hours: [], current: null });
+		const empty = { hours: [], current: null, utcOffsetSeconds: 0 };
+		expect(upcomingHours(old, here(2026, 2, 22, 22))).toEqual(empty);
+		expect(upcomingHours(forecast(), here(2026, 2, 25, 10))).toEqual(empty);
+		expect(upcomingHours(null, here(2026, 2, 22))).toEqual(empty);
 	});
 
 	test('el icono sale del tema, con un respaldo estándar para un código que no se conoce', () => {
@@ -469,28 +475,39 @@ describe('«ahora» y «hoy» en la zona del lugar elegido (vasak-desktop#357)',
 			// 12:30 del 22/03 en Buenos Aires.
 			expect(wallDate(placed)).toBe('2026-03-22');
 			expect([placed.getUTCHours(), placed.getUTCMinutes()]).toEqual([12, 30]);
-			const { hours, current } = upcomingHours(forecast(), placed);
+			const { hours, current, utcOffsetSeconds } = upcomingHours(forecast(), placed);
 			expect(current).toBe(0);
-			expect(new Date(hours[0]?.time ?? 0).getHours()).toBe(12);
+			expect(utcOffsetSeconds).toBe(0);
+			expect(labelsOf(hours, utcOffsetSeconds)[0]).toBe('12:00');
 		}
 	});
 
 	test('el arco resalta la hora en curso del lugar, no la de la máquina', () => {
 		const weather = tokyo();
-		const { hours, current } = upcomingHours(weather, placeNow(weather, tokyoInstant));
+		const { hours, current, utcOffsetSeconds } = upcomingHours(
+			weather,
+			placeNow(weather, tokyoInstant)
+		);
 
 		expect(current).toBe(0);
-		expect(new Date(hours[0]?.time ?? 0).getDate()).toBe(23);
-		expect(new Date(hours[0]?.time ?? 0).getHours()).toBe(0);
+		expect(utcOffsetSeconds).toBe(32400);
+		// 00:00 del 23/03 en Tokio = 15:00Z del 22/03.
+		expect(hours[0]?.time.toISOString()).toBe('2026-03-22T15:00:00.000Z');
+		expect(labelsOf(hours, utcOffsetSeconds)[0]).toBe('00:00');
 	});
 
 	test('el arco de una ciudad atrasada también encuentra su hora', () => {
 		const weather = honolulu();
-		const { hours, current } = upcomingHours(weather, placeNow(weather, honoluluInstant));
+		const { hours, current, utcOffsetSeconds } = upcomingHours(
+			weather,
+			placeNow(weather, honoluluInstant)
+		);
 
 		expect(current).toBe(0);
-		expect(new Date(hours[0]?.time ?? 0).getDate()).toBe(22);
-		expect(new Date(hours[0]?.time ?? 0).getHours()).toBe(19);
+		expect(utcOffsetSeconds).toBe(-36000);
+		// 19:00 del 22/03 en Honolulu = 05:00Z del 23/03.
+		expect(hours[0]?.time.toISOString()).toBe('2026-03-23T05:00:00.000Z');
+		expect(labelsOf(hours, utcOffsetSeconds)[0]).toBe('19:00');
 	});
 
 	test('hoy es el día de ahora del lugar, con la temperatura de current', () => {
@@ -567,5 +584,63 @@ describe('los cuatro anillos del día', () => {
 		const rings = weatherRings({ ...day, wind: null, humidity: null }, labels);
 		expect(rings[0]).toMatchObject({ display: '–', value: null });
 		expect(rings[1]).toMatchObject({ display: '–', value: null });
+	});
+});
+
+describe('las horas del arco se muestran en la zona del lugar (vasak-desktop#371)', () => {
+	// La máquina está en Buenos Aires (UTC−3): ninguna etiqueta debe salir en su hora.
+	const tokyo = (): ForecastData => ({ ...forecast(), utc_offset_seconds: 32400 });
+	const honolulu = (): ForecastData => ({ ...forecast(), utc_offset_seconds: -36000 });
+
+	test('una ciudad adelantada muestra la hora de pared de Open-Meteo, no la de la máquina', () => {
+		const weather = tokyo();
+		const now = placeNow(weather, new Date('2026-03-22T13:30:00Z')); // 22:30 en Tokio
+		const { hours, utcOffsetSeconds } = upcomingHours(weather, now);
+
+		expect(utcOffsetSeconds).toBe(32400);
+		expect(labelsOf(hours, utcOffsetSeconds)).toEqual([
+			'22:00',
+			'23:00',
+			'00:00',
+			'01:00',
+			'02:00',
+			'03:00',
+			'04:00',
+		]);
+		expect(hours[0]?.time.toISOString()).toBe('2026-03-22T13:00:00.000Z');
+	});
+
+	test('una ciudad atrasada muestra la hora de pared de Open-Meteo, no la de la máquina', () => {
+		const weather = honolulu();
+		const now = placeNow(weather, new Date('2026-03-23T08:30:00Z')); // 22:30 en Honolulu
+		const { hours, utcOffsetSeconds } = upcomingHours(weather, now);
+
+		expect(utcOffsetSeconds).toBe(-36000);
+		expect(labelsOf(hours, utcOffsetSeconds).slice(0, 3)).toEqual(['22:00', '23:00', '00:00']);
+		expect(hours[0]?.time.toISOString()).toBe('2026-03-23T08:00:00.000Z');
+	});
+
+	test('al cruzar la medianoche del lugar las etiquetas siguen 23:00, 00:00, 01:00 y los instantes son consecutivos', () => {
+		const weather = tokyo();
+		const now = placeNow(weather, new Date('2026-03-22T13:30:00Z'));
+		const { hours, utcOffsetSeconds } = upcomingHours(weather, now);
+		const labels = labelsOf(hours, utcOffsetSeconds);
+
+		expect(labels.slice(1, 4)).toEqual(['23:00', '00:00', '01:00']);
+		// Una hora exacta entre una y otra, también al cruzar el límite de día.
+		for (let i = 1; i < hours.length; i += 1) {
+			expect(hours[i]?.time.getTime() - (hours[i - 1]?.time.getTime() ?? 0)).toBe(3_600_000);
+		}
+		expect(hours[1]?.time.toISOString()).toBe('2026-03-22T14:00:00.000Z');
+		expect(hours[2]?.time.toISOString()).toBe('2026-03-22T15:00:00.000Z');
+	});
+
+	test('sin desfase guardado el arco queda en 0 y muestra la hora de pared cruda', () => {
+		for (const weather of [forecast(), { ...forecast(), utc_offset_seconds: Number.NaN }]) {
+			const { hours, utcOffsetSeconds } = upcomingHours(weather, here(2026, 2, 22, 22, 41));
+
+			expect(utcOffsetSeconds).toBe(0);
+			expect(labelsOf(hours, utcOffsetSeconds).slice(0, 3)).toEqual(['22:00', '23:00', '00:00']);
+		}
 	});
 });
