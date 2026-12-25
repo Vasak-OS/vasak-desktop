@@ -85,6 +85,21 @@ pub struct ConnectWebcamState {
     pub size: String,
 }
 
+/// What the second-screen bridge is doing. Mirrors `(bssuu)` of
+/// `SecondScreenState` and of the `SecondScreenChanged` signal.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct ConnectSecondScreenState {
+    pub active: bool,
+    /// The phone acting as the screen. Empty unless `active`.
+    pub device_id: String,
+    /// The virtual output created for it. Empty unless `active`.
+    pub output: String,
+    /// Zero unless `active`.
+    pub width: u32,
+    /// Zero unless `active`.
+    pub height: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct ConnectRunningApp {
     pub serial: String,
@@ -261,6 +276,66 @@ pub async fn connect_webcam_state(app: AppHandle) -> Result<ConnectWebcamState, 
     call::<(), ConnectWebcamState>(&app, "WebcamState", &()).await
 }
 
+/// Superficies autorizadas a manejar la segunda pantalla. La ventana del
+/// asistente (Lince) dibuja texto no confiable y queda afuera a propósito.
+/// Los comandos de app no pasan por la ACL de capabilities, así que el filtro
+/// por ventana se hace acá, a mano. Prefijo para cubrir las variantes del
+/// centro de control por monitor (`control_center_detail`, etc.).
+fn second_screen_caller_allowed(label: &str) -> bool {
+    label.starts_with("control_center") || label == "connect"
+}
+
+/// What the second-screen bridge is doing.
+///
+/// The error is passed through, like [`connect_webcam_state`]: an empty state
+/// for a call that merely failed would show "no second screen" while one may be
+/// live, and the person would lose the button that cuts it.
+#[tauri::command]
+pub async fn connect_second_screen_state(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<ConnectSecondScreenState, String> {
+    if !second_screen_caller_allowed(window.label()) {
+        return Err("origen no autorizado".into());
+    }
+    call::<(), ConnectSecondScreenState>(&app, "SecondScreenState", &()).await
+}
+
+/// Cuts the second screen and tells the phone. `false` means there was none.
+#[tauri::command]
+pub async fn connect_stop_second_screen(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<bool, String> {
+    if !second_screen_caller_allowed(window.label()) {
+        return Err("origen no autorizado".into());
+    }
+    call::<(), bool>(&app, "StopSecondScreen", &()).await
+}
+
+/// Starts a second screen on a paired phone. The phone is the natural
+/// initiator; this exists so the PC can start one too.
+#[tauri::command]
+pub async fn connect_start_second_screen(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    device_id: String,
+    width: u32,
+    height: u32,
+    refresh_mhz: u32,
+    density: u32,
+) -> Result<(), String> {
+    if !second_screen_caller_allowed(window.label()) {
+        return Err("origen no autorizado".into());
+    }
+    call(
+        &app,
+        "StartSecondScreen",
+        &(device_id, width, height, refresh_mhz, density),
+    )
+    .await
+}
+
 /// The channel peers the service sees now.
 ///
 /// Empty on no service or no peers, like the device list — to the panel they
@@ -393,6 +468,13 @@ fn dispatch_connect_signal(app: &AppHandle, member: &str, message: &zbus::Messag
                 let _ = app.emit("connect-webcam-changed", state);
             }
         }
+        // La segunda pantalla arrancó, se cortó o murió: el estado completo
+        // viaja en la señal, no hace falta volver a preguntar.
+        "SecondScreenChanged" => {
+            if let Ok(state) = message.body().deserialize::<ConnectSecondScreenState>() {
+                let _ = app.emit("connect-second-screen-changed", state);
+            }
+        }
         // El conjunto de pares cambió; la ventana de connect lo repinta
         // con `ListPeers`.
         "PeersChanged" => {
@@ -473,4 +555,28 @@ pub async fn watch_signals(app: AppHandle) -> Result<(), Box<dyn std::error::Err
     });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::second_screen_caller_allowed;
+
+    #[test]
+    fn solo_el_centro_de_control_y_connect_manejan_la_segunda_pantalla() {
+        assert!(second_screen_caller_allowed("control_center"));
+        assert!(second_screen_caller_allowed("control_center_detail"));
+        assert!(second_screen_caller_allowed("connect"));
+    }
+
+    #[test]
+    fn la_ventana_del_asistente_no_maneja_la_segunda_pantalla() {
+        assert!(!second_screen_caller_allowed("assistant"));
+    }
+
+    #[test]
+    fn una_ventana_ajena_no_maneja_la_segunda_pantalla() {
+        assert!(!second_screen_caller_allowed("panel"));
+        assert!(!second_screen_caller_allowed(""));
+        assert!(!second_screen_caller_allowed("connect_extra"));
+    }
 }

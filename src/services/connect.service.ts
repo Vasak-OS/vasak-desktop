@@ -6,8 +6,10 @@ import type {
 	ConnectPairingRequest,
 	ConnectPeer,
 	ConnectRunningApp,
+	ConnectSecondScreenState,
 	ConnectWebcamState,
 } from '@/interfaces/connect';
+import { eventBus } from '@/tools/event.bus';
 
 /**
  * The phones connected right now.
@@ -118,3 +120,44 @@ export const confirmConnectPairing = (
  */
 export const pendingConnectPairing = (): Promise<ConnectPairingRequest | null> =>
 	invoke<ConnectPairingRequest | null>('connect_pending_pairing');
+
+/**
+ * What the second-screen bridge is doing.
+ *
+ * Rejects rather than answering with an empty state: "no second screen" for a
+ * call that merely failed would hide the button that cuts one that is live.
+ */
+export const secondScreenState = (): Promise<ConnectSecondScreenState> =>
+	invoke<ConnectSecondScreenState>('connect_second_screen_state');
+
+/** Cuts the second screen and tells the phone. `false` means there was none. */
+export const stopSecondScreen = (): Promise<boolean> =>
+	invoke<boolean>('connect_stop_second_screen');
+
+/**
+ * Starts a second screen on a paired phone. The phone is the usual initiator;
+ * this lets the PC start one too. Rejects with the daemon's explanation.
+ */
+export const startSecondScreen = (
+	deviceId: string,
+	width: number,
+	height: number,
+	refreshMhz: number,
+	density: number
+): Promise<void> =>
+	invoke<void>('connect_start_second_screen', {
+		deviceId,
+		width,
+		height,
+		refreshMhz,
+		density,
+	});
+
+/**
+ * Calls `handler` with the full state each time the daemon emits
+ * `SecondScreenChanged` (started, cut, or died). Returns the unsubscribe function.
+ */
+export const onSecondScreenChanged = (
+	handler: (state: ConnectSecondScreenState) => void
+): (() => void) =>
+	eventBus.subscribe<ConnectSecondScreenState>('connect-second-screen-changed', handler);

@@ -11,15 +11,22 @@ import {
 	SwitchToggle,
 } from '@vasakgroup/vue-libvasak';
 import { computed, onMounted, type Ref, ref } from 'vue';
-import type { ConnectDevice, ConnectRunningApp, ConnectWebcamState } from '@/interfaces/connect';
+import type {
+	ConnectDevice,
+	ConnectRunningApp,
+	ConnectSecondScreenState,
+	ConnectWebcamState,
+} from '@/interfaces/connect';
 import {
 	connectWebcamState,
 	listConnectCameras,
 	listConnectDevices,
 	listConnectRunning,
+	secondScreenState,
 	startConnectWebcam,
 	stopConnectApp,
 	stopConnectWebcam,
+	stopSecondScreen,
 	toggleConnectMenu,
 } from '@/services/connect.service';
 import { useSharedEvent } from '@/tools/event.bus';
@@ -76,7 +83,81 @@ const refreshWebcam = async () => {
 	}
 };
 
+// ── Segunda pantalla ────────────────────────────────────────────────────────
+
+const secondScreen: Ref<ConnectSecondScreenState | null> = ref(null);
+const stoppingSecondScreen = ref(false);
+const secondScreenError = ref('');
+/** Cuántos eventos de la señal llegaron; permite descartar una lectura vieja. */
+let secondScreenEvents = 0;
+
+/**
+ * Aplica un estado aceptado. Al pasar a inactivo se borra el error del corte
+ * fallido; mientras la sesión siga activa se conserva, porque sigue siendo la
+ * que no se pudo cortar.
+ */
+const applySecondScreen = (state: ConnectSecondScreenState) => {
+	secondScreen.value = state;
+	if (!state.active) secondScreenError.value = '';
+};
+
+// Va antes de `onMounted(refresh)` a propósito: la suscripción se engancha
+// primero y la lectura inicial la espera.
+const secondScreenEvent = useSharedEvent<ConnectSecondScreenState>(
+	'connect-second-screen-changed',
+	(state) => {
+		secondScreenEvents += 1;
+		applySecondScreen(state);
+	}
+);
+
+/**
+ * Relee la segunda pantalla. Un fallo de lectura conserva el último estado
+ * conocido: dar la pantalla por cortada haría desaparecer el botón que la corta.
+ */
+const refreshSecondScreen = async () => {
+	// Se espera el enganche del listener antes de leer, y además se descarta la
+	// lectura si mientras tanto llegó el evento: éste trae el estado más nuevo.
+	await secondScreenEvent.ready;
+	const seen = secondScreenEvents;
+	try {
+		const state = await secondScreenState();
+		if (seen === secondScreenEvents) applySecondScreen(state);
+	} catch {
+		// Sin demonio no hay segunda pantalla que mostrar ni que cortar.
+	}
+};
+
+const secondScreenActive = computed(() => secondScreen.value?.active === true);
+
+const secondScreenDetail = computed(() => {
+	const s = secondScreen.value;
+	if (!s) return '';
+	return t('views.connect.secondScreenActive')
+		.replace('{0}', s.device_id || '—')
+		.replace('{1}', s.output || '—')
+		.replace('{2}', String(s.width))
+		.replace('{3}', String(s.height));
+});
+
+const cutSecondScreen = async () => {
+	if (stoppingSecondScreen.value) return;
+	stoppingSecondScreen.value = true;
+	secondScreenError.value = '';
+	try {
+		await stopSecondScreen();
+	} catch {
+		secondScreenError.value = t('views.connect.secondScreenError');
+	} finally {
+		stoppingSecondScreen.value = false;
+		await refreshSecondScreen();
+	}
+};
+
 const refresh = async () => {
+	// Independiente de lo demás: la lectura nueva puede tardar y no tiene que
+	// frenar el refresco del teléfono, las apps y la webcam.
+	void refreshSecondScreen();
 	devices.value = await listConnectDevices();
 	running.value = devices.value.length > 0 ? await listConnectRunning() : [];
 	// Sólo con un teléfono a la vista: sin ninguno la tarjeta no se dibuja, y
@@ -207,10 +288,11 @@ useSharedEvent<ConnectWebcamState>('connect-webcam-changed', (state) => {
 </script>
 
 <template>
-  <Panel v-if="device" padding="sm" class="gap-2">
+  <Panel v-if="device || secondScreenActive" padding="sm" class="gap-2">
     <!-- El teléfono: abre su menú. La fila es `ListRow` de la librería, con el
          estado en un `StatusDot` y no en un punto pintado a mano. -->
     <ListRow
+      v-if="device"
       role="button"
       icon="smartphone"
       @click="toggleConnectMenu()"
@@ -232,6 +314,23 @@ useSharedEvent<ConnectWebcamState>('connect-webcam-changed', (state) => {
         <StatusDot :tone="deviceTone" size="md" />
       </template>
     </ListRow>
+
+    <!-- La segunda pantalla: el teléfono la inicia; acá se ve y se corta. Se
+         muestra aunque no haya un teléfono por adb, porque viaja por el canal. -->
+    <div v-if="secondScreenActive" class="flex flex-col gap-1">
+      <ListRow icon="video-display" :title="t('views.connect.secondScreen')" :description="secondScreenDetail" truncate>
+        <template #trailing>
+          <ActionButton
+            :label="t('views.connect.secondScreenStop')"
+            variant="ghost"
+            size="sm"
+            :disabled="stoppingSecondScreen"
+            @click="cutSecondScreen"
+          />
+        </template>
+      </ListRow>
+      <p v-if="secondScreenError" class="px-3 text-body-xs text-status-error">{{ secondScreenError }}</p>
+    </div>
 
     <!-- The open windows, with a way to close them. A window whose app is on a
          virtual display is easy to lose behind others, and this is the only

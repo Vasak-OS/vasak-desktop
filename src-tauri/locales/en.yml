@@ -115,6 +115,10 @@ views:
     webcamNoModule: The v4l2loopback module is missing. If you updated the kernel, restart.
     webcamBusy: Another phone is using it.
     webcamNoCameras: The phone reported no cameras.
+    secondScreen: Second screen
+    secondScreenStop: Disconnect
+    secondScreenActive: "Extended display on {0} ({1}) · {2}×{3}"
+    secondScreenError: Could not disconnect. Try again.
   panel:
     menuAlt: Menu
     settingsAlt: Settings

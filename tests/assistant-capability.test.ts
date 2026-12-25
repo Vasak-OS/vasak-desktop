@@ -36,3 +36,24 @@ describe('la capability del asistente', () => {
 		expect(general.windows.some((w) => w === 'assistant*' || w === '*')).toBe(false);
 	});
 });
+
+describe('la capability del asistente y los eventos', () => {
+	const list = ids(read('assistant.json').permissions);
+
+	// `core:default` expande a `core:event:default` (listen, unlisten, emit,
+	// emit-to): el emit entra por herencia, así que ausencia de `allow-emit` en la
+	// lista no prueba nada. Lo que lo cierra son los `deny`, que en Tauri ganan
+	// sobre los allow heredados. Sin ellos, el chat podría falsificar señales como
+	// `connect-second-screen-changed`.
+	test('la_capability_del_asistente_niega_emitir_eventos_aunque_core_default_lo_herede', () => {
+		expect(list).toContain('core:default');
+		expect(list).toContain('core:event:deny-emit');
+		expect(list).toContain('core:event:deny-emit-to');
+	});
+
+	test('el asistente sí puede escuchar eventos', () => {
+		expect(list).toContain('core:event:allow-listen');
+		expect(list).toContain('core:event:allow-unlisten');
+		expect(list).not.toContain('core:event:deny-listen');
+	});
+});
