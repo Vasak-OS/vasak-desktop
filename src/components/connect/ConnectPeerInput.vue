@@ -61,6 +61,33 @@ const readAccess = async (id: string): Promise<Read> => {
 	}
 };
 
+type PeerPatch = {
+	access?: ConnectInputAccess;
+	readError?: string;
+	busy?: true;
+	actionError?: string;
+};
+
+// Reconcilia la lectura de un teléfono con su estado actual. Si un toggle lo
+// tocó mientras se leía (token stale), la lectura es anterior a su efecto y
+// manda el estado que ya tiene. Si no, esta lectura es la más nueva y se
+// invalida cualquier relectura de toggle todavía en vuelo (bumpToken). Un campo
+// en `undefined` significa «no fijarlo»: se limpia al reemplazar el objeto entero.
+const reconcilePeer = (id: string, token: number, read: Read): PeerPatch => {
+	const known = access.value[id];
+	const fresh = (idTokens.get(id) ?? 0) === token;
+	if (fresh) bumpToken(id);
+	let readError: string | undefined;
+	if (!fresh) readError = readErrors.value[id] ?? '';
+	else if ('error' in read) readError = read.error;
+	return {
+		access: fresh && 'access' in read ? read.access : known,
+		readError,
+		busy: busy.value[id] ? true : undefined,
+		actionError: actionErrors.value[id] || undefined,
+	};
+};
+
 const refresh = async () => {
 	const mine = ++refreshGeneration;
 	try {
@@ -79,19 +106,11 @@ const refresh = async () => {
 		const nextBusy: Record<string, boolean> = {};
 		const nextActionErrors: Record<string, string> = {};
 		for (const { id, token, read } of reads) {
-			const known = access.value[id];
-			// Si un toggle tocó este teléfono mientras se leía, la lectura es
-			// anterior a su efecto: manda el estado que ya tiene.
-			const stale = (idTokens.get(id) ?? 0) !== token;
-			// Lo que un refresh aplica es más nuevo que cualquier relectura de toggle
-			// todavía en vuelo para este teléfono: se la invalida.
-			if (!stale) bumpToken(id);
-			if (!stale && 'access' in read) nextAccess[id] = read.access;
-			else if (known) nextAccess[id] = known;
-			if (!stale && 'error' in read) nextReadErrors[id] = read.error;
-			else if (stale) nextReadErrors[id] = readErrors.value[id] ?? '';
-			if (busy.value[id]) nextBusy[id] = true;
-			if (actionErrors.value[id]) nextActionErrors[id] = actionErrors.value[id];
+			const patch = reconcilePeer(id, token, read);
+			if (patch.access !== undefined) nextAccess[id] = patch.access;
+			if (patch.readError !== undefined) nextReadErrors[id] = patch.readError;
+			if (patch.busy) nextBusy[id] = true;
+			if (patch.actionError !== undefined) nextActionErrors[id] = patch.actionError;
 		}
 		peers.value = current;
 		access.value = nextAccess;
