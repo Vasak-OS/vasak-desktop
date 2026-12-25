@@ -119,6 +119,10 @@ views:
     inputSwitch: "Controlar el puntero desde {0}"
     inputHint: Permitir que este teléfono controle el puntero de esta computadora.
     inputNotApplied: No se aplicó el cambio. Probá de nuevo.
+    secondScreen: Segunda pantalla
+    secondScreenStop: Cortar
+    secondScreenActive: "Pantalla extendida en {0} ({1}) · {2}×{3}"
+    secondScreenError: No se pudo cortar. Probá de nuevo.
   panel:
     menuAlt: Menú
     settingsAlt: Configuración

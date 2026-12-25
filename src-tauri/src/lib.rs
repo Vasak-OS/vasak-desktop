@@ -117,7 +117,8 @@ use connect::{
     connect_confirm_pairing, connect_enable_input, connect_launch_app, connect_list_apps,
     connect_list_cameras, connect_list_devices, connect_list_peers, connect_list_running,
     connect_peer_input_access, connect_pending_pairing, connect_request_pairing,
-    connect_revoke_input, connect_start_webcam, connect_stop_app, connect_stop_webcam,
+    connect_revoke_input, connect_second_screen_state, connect_start_second_screen,
+    connect_start_webcam, connect_stop_app, connect_stop_second_screen, connect_stop_webcam,
     connect_webcam_state,
 };
 use dbus_pool::DbusPool;
@@ -373,6 +374,9 @@ pub fn run() {
             connect_start_webcam,
             connect_stop_webcam,
             connect_webcam_state,
+            connect_second_screen_state,
+            connect_stop_second_screen,
+            connect_start_second_screen,
             connect_list_peers,
             connect_request_pairing,
             connect_confirm_pairing,

@@ -110,3 +110,16 @@ export interface ConnectPairingRequest {
  * does not know); `revoked` is a decision that sticks until it is enabled again.
  */
 export type ConnectInputAccess = 'unset' | 'granted' | 'revoked';
+
+/** What the second-screen bridge is doing. Mirrors `(bssuu)`. */
+export interface ConnectSecondScreenState {
+	active: boolean;
+	/** The phone acting as the screen. Empty unless `active`. */
+	device_id: string;
+	/** The virtual output created for it. Empty unless `active`. */
+	output: string;
+	/** Zero unless `active`. */
+	width: number;
+	/** Zero unless `active`. */
+	height: number;
+}

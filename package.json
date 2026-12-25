@@ -1,7 +1,7 @@
 {
 	"name": "vasak-desktop",
 	"private": true,
-	"version": "1.101.0",
+	"version": "1.103.0",
 	"type": "module",
 	"engines": {
 		"bun": ">=1.2.21"
@@ -34,7 +34,7 @@
 		"@vasakgroup/plugin-vsk-journal": "^2.0.2",
 		"@vasakgroup/plugin-vsk-store": "^0.4.1",
 		"@vasakgroup/tauri-plugin-i18n": "^2.3.2",
-		"@vasakgroup/vue-libvasak": "^2.24.1",
+		"@vasakgroup/vue-libvasak": "^2.26.0",
 		"pinia": "^3.0.4",
 		"vue": "^3.5.48",
 		"vue-router": "^5.7.7"

@@ -245,26 +245,43 @@ function forecastHourKey(value: string): string | null {
 }
 
 /**
- * Una hora de Open-Meteo como fecha de pared, **sólo para mostrar**.
+ * El desfase efectivo del lugar para las horas del arco, en segundos: el
+ * `utc_offset_seconds` del pronóstico si es un número finito, si no 0.
  *
- * Con `timezone=auto` las horas llegan sin zona («2026-03-22T22:00»), en la del
- * lugar. Se arma por partes en la zona de la máquina porque `HourlyForecast` las
- * formatea con la zona de la máquina: así la etiqueta muestra la hora del lugar.
- * El emparejamiento de «la hora en curso» NO usa esto —va por clave de texto, ver
- * `hourIndexOf`—, porque rearmar en la zona de la máquina colapsa dos horas en el
- * salto de horario de verano; la etiqueta sólo puede verse corrida esa única hora
- * del salto, límite de formateo de la librería.
+ * El mismo valor arma el instante de cada hora (`forecastInstant`) y se le pasa a
+ * `HourlyForecast`, que la formatea en ese desfase: los dos tienen que usar el
+ * MISMO, o la etiqueta se corre. Sin desfase —un pronóstico viejo, o la máquina
+ * sin red al arrancar— 0 deja la hora de pared tal cual (la librería la formatea
+ * en «+00:00»), que es la hora del lugar en la detección automática: comportamiento
+ * de antes, sin regresión.
  */
-function localHour(value: string): Date | null {
+function placeOffsetSeconds(weather: ForecastData | null | undefined): number {
+	const offset = weather?.utc_offset_seconds;
+	return typeof offset === 'number' && Number.isFinite(offset) ? offset : 0;
+}
+
+/**
+ * Una hora de Open-Meteo como instante absoluto.
+ *
+ * Con `timezone=auto` las horas llegan sin zona («2026-03-22T22:00»), ya en la del
+ * lugar. Se corre esa hora de pared por el desfase del lugar —`Date.UTC(pared) −
+ * desfase`— para obtener el instante absoluto, que `HourlyForecast` formatea de
+ * vuelta en la zona del lugar (vue-libvasak#128): así la etiqueta muestra la hora
+ * del lugar sin importar la zona de la máquina ni su salto de horario de verano,
+ * que antes corría la etiqueta una hora en el borde del salto. El emparejamiento de
+ * «la hora en curso» NO usa esto —va por clave de texto, ver `hourIndexOf`—.
+ */
+function forecastInstant(value: string, offsetSeconds: number): Date | null {
 	const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
 	if (!match) return null;
-	return new Date(
+	const wall = Date.UTC(
 		Number(match[1]),
 		Number(match[2]) - 1,
 		Number(match[3]),
 		Number(match[4]),
 		Number(match[5])
 	);
+	return new Date(wall - offsetSeconds * 1000);
 }
 
 /**
@@ -290,25 +307,31 @@ export const ARC_HOURS = 7;
  * es una hora, y el arco quedaría vacío justo cuando se mira el pronóstico de
  * la noche. Si lo guardado no tiene horas —un pronóstico pedido antes de que el
  * escritorio las pidiera— o la hora actual ya no está, no hay arco.
+ *
+ * `utcOffsetSeconds` es el desfase con el que se armaron los instantes de las
+ * horas: la vista se lo pasa igual a `HourlyForecast` para que formatee la
+ * etiqueta en la zona del lugar (ver `placeOffsetSeconds`, `forecastInstant`).
  */
 export function upcomingHours(
 	weather: ForecastData | null | undefined,
 	now: Date,
 	describe: (code: number) => string = () => '',
 	count = ARC_HOURS
-): { hours: ForecastHour[]; current: number | null } {
+): { hours: ForecastHour[]; current: number | null; utcOffsetSeconds: number } {
 	const hourly = weather?.hourly;
 	const times = hourly?.time ?? [];
 	const temperatures = hourly?.temperature_2m ?? [];
 	const codes = hourly?.weather_code ?? [];
-	if (times.length === 0 || temperatures.length === 0) return { hours: [], current: null };
+	const utcOffsetSeconds = placeOffsetSeconds(weather);
+	if (times.length === 0 || temperatures.length === 0)
+		return { hours: [], current: null, utcOffsetSeconds };
 
 	const start = hourIndexOf(weather, now);
-	if (start < 0) return { hours: [], current: null };
+	if (start < 0) return { hours: [], current: null, utcOffsetSeconds };
 
 	const hours: ForecastHour[] = [];
 	for (let index = start; index < Math.min(times.length, start + count); index += 1) {
-		const time = localHour(times[index] as string);
+		const time = forecastInstant(times[index] as string, utcOffsetSeconds);
 		const temperature = temperatures[index];
 		if (!time || typeof temperature !== 'number') continue;
 		const code = codes[index];
@@ -320,7 +343,7 @@ export function upcomingHours(
 			description: typeof code === 'number' ? describe(code) : '',
 		});
 	}
-	return { hours, current: hours.length > 0 ? 0 : null };
+	return { hours, current: hours.length > 0 ? 0 : null, utcOffsetSeconds };
 }
 
 /** El clima de un día, como lo dibuja la columna de la derecha. */

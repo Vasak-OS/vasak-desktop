@@ -13,6 +13,7 @@ process.env.TZ = 'America/New_York';
 
 import { describe, expect, test } from 'bun:test';
 import { dayWeather, type ForecastData, placeNow, upcomingHours } from '@/tools/date-board';
+import { hourLabel } from '../../tests/support/hour-label';
 
 /** Un pronóstico en la pared de Tokio (+9 h) con una hora distinta por entrada. */
 const tokyo = (): ForecastData => {
@@ -67,5 +68,22 @@ describe('el arco con la máquina en el salto de horario de verano', () => {
 
 		expect(at0230?.rain).toBe(20);
 		expect(at0330?.rain).toBe(30);
+	});
+
+	test('las etiquetas del arco salen en la hora del lugar, sin correrse por el salto de la máquina (#371)', () => {
+		const weather = tokyo();
+		const now = placeNow(weather, new Date('2026-03-07T17:30:00Z'));
+		const { hours, utcOffsetSeconds } = upcomingHours(weather, now);
+
+		expect(utcOffsetSeconds).toBe(32400);
+		expect(hours.map((hour) => hourLabel(hour.time, utcOffsetSeconds))).toEqual([
+			'02:00',
+			'03:00',
+			'04:00',
+			'05:00',
+		]);
+		// Las 02:00 y las 03:00 del lugar son dos instantes distintos, a una hora.
+		expect(hours[1]?.time.getTime() - (hours[0]?.time.getTime() ?? 0)).toBe(3_600_000);
+		expect(hours[0]?.time.toISOString()).toBe('2026-03-07T17:00:00.000Z');
 	});
 });

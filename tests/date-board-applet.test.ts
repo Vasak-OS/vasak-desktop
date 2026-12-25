@@ -66,6 +66,10 @@ describe('el tablero de fecha', () => {
 		expect(VIEW).toMatch(/dayWeather\([^)]*weatherNow\.value/);
 	});
 
+	test('las horas del arco se formatean en la zona del lugar: HourlyForecast recibe su desfase (#371)', () => {
+		expect(VIEW).toMatch(/<HourlyForecast[^>]*:utc-offset-seconds="arc\.utcOffsetSeconds"/s);
+	});
+
 	test('los eventos salen sólo del almacén local de vasak-accounts', () => {
 		expect(VIEW).toContain("from '@/services/calendar.service'");
 		expect(VIEW).toContain('calendarOccurrences(');
