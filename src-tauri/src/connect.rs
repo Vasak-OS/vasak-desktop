@@ -276,6 +276,15 @@ pub async fn connect_webcam_state(app: AppHandle) -> Result<ConnectWebcamState, 
     call::<(), ConnectWebcamState>(&app, "WebcamState", &()).await
 }
 
+/// Superficies autorizadas a manejar la segunda pantalla. La ventana del
+/// asistente (Lince) dibuja texto no confiable y queda afuera a propósito.
+/// Los comandos de app no pasan por la ACL de capabilities, así que el filtro
+/// por ventana se hace acá, a mano. Prefijo para cubrir las variantes del
+/// centro de control por monitor (`control_center_detail`, etc.).
+fn second_screen_caller_allowed(label: &str) -> bool {
+    label.starts_with("control_center") || label == "connect"
+}
+
 /// What the second-screen bridge is doing.
 ///
 /// The error is passed through, like [`connect_webcam_state`]: an empty state
@@ -284,13 +293,23 @@ pub async fn connect_webcam_state(app: AppHandle) -> Result<ConnectWebcamState, 
 #[tauri::command]
 pub async fn connect_second_screen_state(
     app: AppHandle,
+    window: tauri::WebviewWindow,
 ) -> Result<ConnectSecondScreenState, String> {
+    if !second_screen_caller_allowed(window.label()) {
+        return Err("origen no autorizado".into());
+    }
     call::<(), ConnectSecondScreenState>(&app, "SecondScreenState", &()).await
 }
 
 /// Cuts the second screen and tells the phone. `false` means there was none.
 #[tauri::command]
-pub async fn connect_stop_second_screen(app: AppHandle) -> Result<bool, String> {
+pub async fn connect_stop_second_screen(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<bool, String> {
+    if !second_screen_caller_allowed(window.label()) {
+        return Err("origen no autorizado".into());
+    }
     call::<(), bool>(&app, "StopSecondScreen", &()).await
 }
 
@@ -299,12 +318,16 @@ pub async fn connect_stop_second_screen(app: AppHandle) -> Result<bool, String> 
 #[tauri::command]
 pub async fn connect_start_second_screen(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     device_id: String,
     width: u32,
     height: u32,
     refresh_mhz: u32,
     density: u32,
 ) -> Result<(), String> {
+    if !second_screen_caller_allowed(window.label()) {
+        return Err("origen no autorizado".into());
+    }
     call(
         &app,
         "StartSecondScreen",
@@ -532,4 +555,28 @@ pub async fn watch_signals(app: AppHandle) -> Result<(), Box<dyn std::error::Err
     });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::second_screen_caller_allowed;
+
+    #[test]
+    fn solo_el_centro_de_control_y_connect_manejan_la_segunda_pantalla() {
+        assert!(second_screen_caller_allowed("control_center"));
+        assert!(second_screen_caller_allowed("control_center_detail"));
+        assert!(second_screen_caller_allowed("connect"));
+    }
+
+    #[test]
+    fn la_ventana_del_asistente_no_maneja_la_segunda_pantalla() {
+        assert!(!second_screen_caller_allowed("assistant"));
+    }
+
+    #[test]
+    fn una_ventana_ajena_no_maneja_la_segunda_pantalla() {
+        assert!(!second_screen_caller_allowed("panel"));
+        assert!(!second_screen_caller_allowed(""));
+        assert!(!second_screen_caller_allowed("connect_extra"));
+    }
 }

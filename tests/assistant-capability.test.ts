@@ -36,3 +36,18 @@ describe('la capability del asistente', () => {
 		expect(general.windows.some((w) => w === 'assistant*' || w === '*')).toBe(false);
 	});
 });
+
+describe('la capability del asistente y los eventos', () => {
+	const list = ids(read('assistant.json').permissions);
+
+	test('la_capability_del_asistente_no_puede_emitir_eventos', () => {
+		expect(list).not.toContain('core:event:default');
+		expect(list).not.toContain('core:event:allow-emit');
+		expect(list).not.toContain('core:event:allow-emit-to');
+		expect(list.filter((id) => /^core:event:(default|allow-emit)/.test(id))).toEqual([]);
+	});
+
+	test('el asistente sí puede escuchar eventos', () => {
+		expect(list).toContain('core:event:allow-listen');
+	});
+});

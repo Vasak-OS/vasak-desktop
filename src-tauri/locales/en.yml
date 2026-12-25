@@ -117,7 +117,7 @@ views:
     webcamNoCameras: The phone reported no cameras.
     secondScreen: Second screen
     secondScreenStop: Disconnect
-    secondScreenActive: "Extended display on {0} · {1}×{2}"
+    secondScreenActive: "Extended display on {0} ({1}) · {2}×{3}"
     secondScreenError: Could not disconnect. Try again.
   panel:
     menuAlt: Menu

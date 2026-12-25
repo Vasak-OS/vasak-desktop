@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "assistant",
-  "description": "Capability acotada para la superficie de chat de Lince. Es la única que dibuja texto del modelo/servicio (entrada no confiable), así que NO lleva shell:allow-spawn, fs:scope, opener, ni los gestores de red/bluetooth: sólo lo que el chat necesita (sus comandos de app, i18n, iconos, config del esquema, eventos y ventana). Así, si alguna vez se cuela una inyección, la superficie de ataque es mínima.",
+  "description": "Capability acotada para la superficie de chat de Lince. Es la única que dibuja texto del modelo/servicio (entrada no confiable), así que NO lleva shell:allow-spawn, fs:scope, opener, ni los gestores de red/bluetooth: sólo lo que el chat necesita (sus comandos de app, i18n, iconos, config del esquema, eventos —sólo escucha— y ventana). De eventos puede escuchar pero no emitir, para que no pueda falsificar señales como connect-second-screen-changed. Así, si alguna vez se cuela una inyección, la superficie de ataque es mínima.",
   "windows": ["assistant"],
   "permissions": [
     "core:default",
-    "core:event:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:window:default",
     "core:window:allow-hide",
     "core:window:allow-close",

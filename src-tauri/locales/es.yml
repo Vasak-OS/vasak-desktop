@@ -117,7 +117,7 @@ views:
     webcamNoCameras: El teléfono no informó ninguna cámara.
     secondScreen: Segunda pantalla
     secondScreenStop: Cortar
-    secondScreenActive: "Pantalla extendida en {0} · {1}×{2}"
+    secondScreenActive: "Pantalla extendida en {0} ({1}) · {2}×{3}"
     secondScreenError: No se pudo cortar. Probá de nuevo.
   panel:
     menuAlt: Menú

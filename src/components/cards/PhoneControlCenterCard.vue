@@ -91,13 +91,23 @@ const secondScreenError = ref('');
 /** Cuántos eventos de la señal llegaron; permite descartar una lectura vieja. */
 let secondScreenEvents = 0;
 
+/**
+ * Aplica un estado aceptado. Al pasar a inactivo se borra el error del corte
+ * fallido; mientras la sesión siga activa se conserva, porque sigue siendo la
+ * que no se pudo cortar.
+ */
+const applySecondScreen = (state: ConnectSecondScreenState) => {
+	secondScreen.value = state;
+	if (!state.active) secondScreenError.value = '';
+};
+
 // Va antes de `onMounted(refresh)` a propósito: la suscripción se engancha
 // primero y la lectura inicial la espera.
 const secondScreenEvent = useSharedEvent<ConnectSecondScreenState>(
 	'connect-second-screen-changed',
 	(state) => {
 		secondScreenEvents += 1;
-		secondScreen.value = state;
+		applySecondScreen(state);
 	}
 );
 
@@ -112,7 +122,7 @@ const refreshSecondScreen = async () => {
 	const seen = secondScreenEvents;
 	try {
 		const state = await secondScreenState();
-		if (seen === secondScreenEvents) secondScreen.value = state;
+		if (seen === secondScreenEvents) applySecondScreen(state);
 	} catch {
 		// Sin demonio no hay segunda pantalla que mostrar ni que cortar.
 	}
@@ -124,9 +134,10 @@ const secondScreenDetail = computed(() => {
 	const s = secondScreen.value;
 	if (!s) return '';
 	return t('views.connect.secondScreenActive')
-		.replace('{0}', s.output || s.device_id)
-		.replace('{1}', String(s.width))
-		.replace('{2}', String(s.height));
+		.replace('{0}', s.device_id || '—')
+		.replace('{1}', s.output || '—')
+		.replace('{2}', String(s.width))
+		.replace('{3}', String(s.height));
 });
 
 const cutSecondScreen = async () => {
@@ -144,7 +155,9 @@ const cutSecondScreen = async () => {
 };
 
 const refresh = async () => {
-	await refreshSecondScreen();
+	// Independiente de lo demás: la lectura nueva puede tardar y no tiene que
+	// frenar el refresco del teléfono, las apps y la webcam.
+	void refreshSecondScreen();
 	devices.value = await listConnectDevices();
 	running.value = devices.value.length > 0 ? await listConnectRunning() : [];
 	// Sólo con un teléfono a la vista: sin ninguno la tarjeta no se dibuja, y
