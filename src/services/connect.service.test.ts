@@ -1,11 +1,21 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { emit } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
-import type { ConnectPairingRequest, ConnectPeer } from '@/interfaces/connect';
+import type {
+	ConnectPairingRequest,
+	ConnectPeer,
+	ConnectSecondScreenState,
+} from '@/interfaces/connect';
+import { eventBus } from '@/tools/event.bus';
 import {
 	confirmConnectPairing,
 	listConnectPeers,
+	onSecondScreenChanged,
 	pendingConnectPairing,
 	requestConnectPairing,
+	secondScreenState,
+	startSecondScreen,
+	stopSecondScreen,
 } from './connect.service';
 
 /**
@@ -114,5 +124,98 @@ describe('servicio de emparejamiento de connect', () => {
 		reply = null;
 
 		expect(await pendingConnectPairing()).toBeNull();
+	});
+});
+
+describe('servicio de segunda pantalla de connect', () => {
+	const active: ConnectSecondScreenState = {
+		active: true,
+		device_id: 'abc',
+		output: 'HEADLESS-2',
+		width: 1920,
+		height: 1080,
+	};
+
+	test('el servicio expone las cuatro funciones de la segunda pantalla', async () => {
+		const service = (await import('./connect.service')) as Record<string, unknown>;
+
+		expect(typeof service.secondScreenState).toBe('function');
+		expect(typeof service.stopSecondScreen).toBe('function');
+		expect(typeof service.startSecondScreen).toBe('function');
+		expect(typeof service.onSecondScreenChanged).toBe('function');
+	});
+
+	test('secondScreenState invoca connect_second_screen_state y devuelve el estado', async () => {
+		reply = active;
+
+		expect(await secondScreenState()).toEqual(active);
+		expect(calls).toEqual([{ cmd: 'connect_second_screen_state', args: {} }]);
+	});
+
+	test('secondScreenState propaga el error del backend sin tragarlo', async () => {
+		mockIPC(() => {
+			throw 'el demonio no responde';
+		});
+
+		await expect(secondScreenState()).rejects.toBe('el demonio no responde');
+	});
+
+	test('stopSecondScreen invoca connect_stop_second_screen y devuelve el booleano', async () => {
+		reply = true;
+		expect(await stopSecondScreen()).toBe(true);
+		expect(calls).toEqual([{ cmd: 'connect_stop_second_screen', args: {} }]);
+
+		reply = false;
+		expect(await stopSecondScreen()).toBe(false);
+	});
+
+	test('startSecondScreen manda deviceId y refreshMhz en camelCase', async () => {
+		reply = null;
+
+		await startSecondScreen('abc', 1920, 1080, 60000, 320);
+		expect(calls).toEqual([
+			{
+				cmd: 'connect_start_second_screen',
+				args: { deviceId: 'abc', width: 1920, height: 1080, refreshMhz: 60000, density: 320 },
+			},
+		]);
+	});
+
+	test('startSecondScreen rechaza con la explicación del demonio', async () => {
+		mockIPC(() => {
+			throw 'no hay salida virtual';
+		});
+
+		await expect(startSecondScreen('abc', 1, 1, 1, 1)).rejects.toBe('no hay salida virtual');
+	});
+
+	describe('onSecondScreenChanged', () => {
+		beforeEach(() => {
+			clearMocks();
+			mockIPC(() => undefined, { shouldMockEvents: true });
+		});
+
+		test('llama al handler con el estado y deja de llamarlo al desuscribir', async () => {
+			const received: ConnectSecondScreenState[] = [];
+			const unsubscribe = onSecondScreenChanged((state) => received.push(state));
+			await eventBus.whenReady('connect-second-screen-changed');
+
+			await emit('connect-second-screen-changed', active);
+			expect(received).toEqual([active]);
+
+			unsubscribe();
+			await emit('connect-second-screen-changed', { ...active, active: false });
+			expect(received).toEqual([active]);
+		});
+
+		test('ignora los eventos de otro nombre', async () => {
+			const received: ConnectSecondScreenState[] = [];
+			const unsubscribe = onSecondScreenChanged((state) => received.push(state));
+			await eventBus.whenReady('connect-second-screen-changed');
+
+			await emit('connect-webcam-changed', active);
+			expect(received).toEqual([]);
+			unsubscribe();
+		});
 	});
 });

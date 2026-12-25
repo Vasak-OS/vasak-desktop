@@ -85,6 +85,21 @@ pub struct ConnectWebcamState {
     pub size: String,
 }
 
+/// What the second-screen bridge is doing. Mirrors `(bssuu)` of
+/// `SecondScreenState` and of the `SecondScreenChanged` signal.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct ConnectSecondScreenState {
+    pub active: bool,
+    /// The phone acting as the screen. Empty unless `active`.
+    pub device_id: String,
+    /// The virtual output created for it. Empty unless `active`.
+    pub output: String,
+    /// Zero unless `active`.
+    pub width: u32,
+    /// Zero unless `active`.
+    pub height: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct ConnectRunningApp {
     pub serial: String,
@@ -261,6 +276,43 @@ pub async fn connect_webcam_state(app: AppHandle) -> Result<ConnectWebcamState, 
     call::<(), ConnectWebcamState>(&app, "WebcamState", &()).await
 }
 
+/// What the second-screen bridge is doing.
+///
+/// The error is passed through, like [`connect_webcam_state`]: an empty state
+/// for a call that merely failed would show "no second screen" while one may be
+/// live, and the person would lose the button that cuts it.
+#[tauri::command]
+pub async fn connect_second_screen_state(
+    app: AppHandle,
+) -> Result<ConnectSecondScreenState, String> {
+    call::<(), ConnectSecondScreenState>(&app, "SecondScreenState", &()).await
+}
+
+/// Cuts the second screen and tells the phone. `false` means there was none.
+#[tauri::command]
+pub async fn connect_stop_second_screen(app: AppHandle) -> Result<bool, String> {
+    call::<(), bool>(&app, "StopSecondScreen", &()).await
+}
+
+/// Starts a second screen on a paired phone. The phone is the natural
+/// initiator; this exists so the PC can start one too.
+#[tauri::command]
+pub async fn connect_start_second_screen(
+    app: AppHandle,
+    device_id: String,
+    width: u32,
+    height: u32,
+    refresh_mhz: u32,
+    density: u32,
+) -> Result<(), String> {
+    call(
+        &app,
+        "StartSecondScreen",
+        &(device_id, width, height, refresh_mhz, density),
+    )
+    .await
+}
+
 /// The channel peers the service sees now.
 ///
 /// Empty on no service or no peers, like the device list — to the panel they
@@ -391,6 +443,13 @@ fn dispatch_connect_signal(app: &AppHandle, member: &str, message: &zbus::Messag
         "WebcamChanged" => {
             if let Ok(state) = message.body().deserialize::<ConnectWebcamState>() {
                 let _ = app.emit("connect-webcam-changed", state);
+            }
+        }
+        // La segunda pantalla arrancó, se cortó o murió: el estado completo
+        // viaja en la señal, no hace falta volver a preguntar.
+        "SecondScreenChanged" => {
+            if let Ok(state) = message.body().deserialize::<ConnectSecondScreenState>() {
+                let _ = app.emit("connect-second-screen-changed", state);
             }
         }
         // El conjunto de pares cambió; la ventana de connect lo repinta
