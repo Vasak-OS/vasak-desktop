@@ -338,11 +338,15 @@ struct Store {
 }
 
 impl Store {
-    /// Vuelca el estado actual al disco, si hay dónde. Un fallo de escritura no
-    /// pierde lo que está en memoria —el anillo sigue siendo correcto— ni tira el
-    /// escritorio: se registra y se sigue. El espejo se recompone en el próximo
-    /// cambio.
-    fn save(&mut self) {
+    /// Vuelca el estado actual al disco y **devuelve el resultado**. `Ok(())` si no
+    /// hay dónde persistir (historial efímero): no queda ningún disco atrás que
+    /// pueda contradecir a la memoria.
+    ///
+    /// A diferencia de [`Store::save`], acá el error no se traga. Lo usan las
+    /// operaciones de borrado (`forget`, `clear`), que deben saber si el disco
+    /// reflejó el cambio **antes** de confirmarlo: un borrado que no llega al disco
+    /// reaparecería tras reiniciar (vasak-desktop#370).
+    fn persist(&mut self) -> rusqlite::Result<()> {
         let Store {
             ring,
             hidden,
@@ -350,10 +354,22 @@ impl Store {
             db,
             ..
         } = self;
-        if let Some(db) = db.as_mut() {
-            if let Err(error) = db.save(ring, hidden, *next_id) {
-                log::warn!("[portapapeles] no se pudo persistir el historial: {error}");
-            }
+        match db.as_mut() {
+            Some(db) => db.save(ring, hidden, *next_id),
+            None => Ok(()),
+        }
+    }
+
+    /// Vuelca al disco **best-effort**: un fallo no pierde lo que está en memoria —el
+    /// anillo sigue siendo correcto— ni tira el escritorio, se registra y se sigue;
+    /// el espejo se recompone en el próximo cambio. Es lo que corre tras una copia
+    /// nueva, un fijado o una poda al listar, donde perder el último volcado es
+    /// tolerable. El **borrado** no usa esto: ver [`forget`] y [`clear`], que
+    /// propagan el error para no confirmar un borrado que no llegó al disco
+    /// (vasak-desktop#370).
+    fn save(&mut self) {
+        if let Err(error) = self.persist() {
+            log::warn!("[portapapeles] no se pudo persistir el historial: {error}");
         }
     }
 }
@@ -427,15 +443,44 @@ pub fn set_pin(id: u64, pinned: bool) -> bool {
 }
 
 /// Borra la entrada `id` y la entierra para que no reaparezca si la fuente la
-/// reofrece. Devuelve si existía.
-pub fn forget(id: u64) -> bool {
+/// reofrece. El borrado es **durable** (vasak-desktop#370).
+///
+/// Devuelve `Ok(true)` si existía y se borró, `Ok(false)` si no existía, y `Err`
+/// con el motivo si no se pudo persistir. Con la persistencia encendida el borrado
+/// sólo se confirma si el disco lo reflejó: si el volcado falla, la mutación en
+/// memoria se **revierte** —la entrada vuelve a su lugar y el digest recién
+/// enterrado se saca— para que memoria y disco queden iguales, y se devuelve el
+/// error. Así nunca se le dice a la persona que borró algo que, por no haber llegado
+/// al disco, reaparecería tras reiniciar. Sin persistencia (`db` None) el volcado es
+/// un no-op que siempre da `Ok`, así que el comportamiento efímero no cambia.
+pub fn forget(id: u64) -> Result<bool, String> {
     let mut guard = lock();
     let store = &mut *guard;
-    let changed = remove(&mut store.ring, &mut store.hidden, id);
-    if changed {
-        store.save();
+    // Se captura lo necesario para revertir —posición, entrada y si el digest ya
+    // estaba— antes de mutar, por si el volcado falla y hay que deshacerlo.
+    let Some(position) = store.ring.iter().position(|entry| entry.id == id) else {
+        return Ok(false);
+    };
+    let entry = store.ring[position].clone();
+    let text_digest = digest(&entry.text);
+    let digest_was_present = store.hidden.contains(&text_digest);
+
+    let removed = remove(&mut store.ring, &mut store.hidden, id);
+    debug_assert!(removed, "la posición acaba de encontrarse");
+
+    match store.persist() {
+        Ok(()) => Ok(true),
+        Err(error) => {
+            // No llegó al disco: se revierte para que la vista no muestre borrado lo
+            // que tras reiniciar volvería, y se avisa.
+            store.ring.insert(position, entry);
+            if !digest_was_present {
+                store.hidden.remove(&text_digest);
+            }
+            log::error!("[portapapeles] no se pudo borrar del disco, se revierte: {error}");
+            Err(format!("no se pudo borrar del disco: {error}"))
+        }
     }
-    changed
 }
 
 /// Una copia del historial, de la más reciente a la más vieja.
@@ -466,12 +511,27 @@ pub fn text_of(id: u64) -> Option<String> {
 /// Vacía el historial, fijados y tumba incluidos. No toca el portapapeles vivo,
 /// sólo lo recordado: limpiar todo es un borrón de la sesión, así que también
 /// se olvida qué se había enterrado.
-pub fn clear() {
+///
+/// El vaciado es **durable** (vasak-desktop#370): con la persistencia encendida sólo
+/// se confirma si el disco quedó vacío. Si el volcado del estado vacío falla, se
+/// **restaura** lo que había y se devuelve el error, para no decir que se limpió un
+/// historial que reaparecería tras reiniciar. Sin persistencia el volcado es un
+/// no-op que siempre da `Ok`.
+pub fn clear() -> Result<(), String> {
     let mut guard = lock();
-    guard.ring.clear();
-    guard.hidden.clear();
-    // Con persistencia, el borrón también vacía el disco.
-    guard.save();
+    let store = &mut *guard;
+    // Se vacía tomando lo que había, para poder restaurarlo si el volcado falla.
+    let ring_backup = std::mem::take(&mut store.ring);
+    let hidden_backup = std::mem::take(&mut store.hidden);
+    match store.persist() {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            store.ring = ring_backup;
+            store.hidden = hidden_backup;
+            log::error!("[portapapeles] no se pudo limpiar el disco, se revierte: {error}");
+            Err(format!("no se pudo limpiar el historial: {error}"))
+        }
+    }
 }
 
 // ── Control de la persistencia (vasak-desktop#344) ───────────────────────────
