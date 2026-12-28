@@ -20,6 +20,7 @@ import {
 import { computed, onBeforeUnmount, onMounted, type Ref, ref } from 'vue';
 import ConnectAppButton from '@/components/buttons/ConnectAppButton.vue';
 import ConnectPairingPrompt from '@/components/connect/ConnectPairingPrompt.vue';
+import ConnectPeerInput from '@/components/connect/ConnectPeerInput.vue';
 import type {
 	ConnectApp,
 	ConnectDevice,
@@ -318,6 +319,9 @@ onBeforeUnmount(() => {
           @click="loadApps(true)"
         />
       </header>
+
+      <!-- Los teléfonos vinculados por la red y su permiso de teclado y mouse. -->
+      <ConnectPeerInput />
 
       <!-- A phone that has not been authorised is the single most common
            first-run state, so it gets an explanation rather than an empty list. -->

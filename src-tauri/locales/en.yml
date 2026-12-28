@@ -115,6 +115,11 @@ views:
     webcamNoModule: The v4l2loopback module is missing. If you updated the kernel, restart.
     webcamBusy: Another phone is using it.
     webcamNoCameras: The phone reported no cameras.
+    inputTitle: Pointer control
+    inputSwitch: "Control the pointer from {0}"
+    inputHint: Allow this phone to control the pointer on this computer.
+    inputNotApplied: The change was not applied. Try again.
+    inputRetry: Retry
     secondScreen: Second screen
     secondScreenStop: Disconnect
     secondScreenActive: "Extended display on {0} ({1}) · {2}×{3}"

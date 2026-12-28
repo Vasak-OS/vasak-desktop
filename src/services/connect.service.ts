@@ -3,6 +3,7 @@ import type {
 	ConnectApp,
 	ConnectCamera,
 	ConnectDevice,
+	ConnectInputAccess,
 	ConnectPairingRequest,
 	ConnectPeer,
 	ConnectRunningApp,
@@ -120,6 +121,23 @@ export const confirmConnectPairing = (
  */
 export const pendingConnectPairing = (): Promise<ConnectPairingRequest | null> =>
 	invoke<ConnectPairingRequest | null>('connect_pending_pairing');
+
+/**
+ * Whether this paired phone may control the keyboard and mouse.
+ *
+ * Rejects on failure: drawing a switch from a read that failed would state an
+ * access nobody checked. The raw string is normalised by `parseInputAccess`.
+ */
+export const connectPeerInputAccess = (deviceId: string): Promise<ConnectInputAccess> =>
+	invoke<ConnectInputAccess>('connect_peer_input_access', { deviceId });
+
+/** Lets this paired phone control the keyboard and mouse. Rejects on failure. */
+export const enableConnectInput = (deviceId: string): Promise<boolean> =>
+	invoke<boolean>('connect_enable_input', { deviceId });
+
+/** Takes that access away; it stays revoked until enabled again. Rejects on failure. */
+export const revokeConnectInput = (deviceId: string): Promise<boolean> =>
+	invoke<boolean>('connect_revoke_input', { deviceId });
 
 /**
  * What the second-screen bridge is doing.

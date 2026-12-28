@@ -114,9 +114,10 @@ use commands::{
     weather_place, weather_release, weather_store, WeatherCache,
 };
 use connect::{
-    connect_confirm_pairing, connect_launch_app, connect_list_apps, connect_list_cameras,
-    connect_list_devices, connect_list_peers, connect_list_running, connect_pending_pairing,
-    connect_request_pairing, connect_second_screen_state, connect_start_second_screen,
+    connect_confirm_pairing, connect_enable_input, connect_launch_app, connect_list_apps,
+    connect_list_cameras, connect_list_devices, connect_list_peers, connect_list_running,
+    connect_peer_input_access, connect_pending_pairing, connect_request_pairing,
+    connect_revoke_input, connect_second_screen_state, connect_start_second_screen,
     connect_start_webcam, connect_stop_app, connect_stop_second_screen, connect_stop_webcam,
     connect_webcam_state,
 };
@@ -380,6 +381,9 @@ pub fn run() {
             connect_request_pairing,
             connect_confirm_pairing,
             connect_pending_pairing,
+            connect_peer_input_access,
+            connect_enable_input,
+            connect_revoke_input,
             toggle_connect_menu,
             screen_time::screen_time_range,
             screen_time::screen_time_clear,
