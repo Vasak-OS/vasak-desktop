@@ -340,19 +340,25 @@ pub fn clipboard_set_pinned(id: u64, pinned: bool) -> Result<(), String> {
 
 /// Borra la entrada `id` del historial y la entierra: no reaparece si la fuente
 /// la reofrece mientras dure la sesión (vasak-desktop#348).
+///
+/// Con la persistencia encendida el borrado es durable (vasak-desktop#370): si no
+/// se pudo escribir a disco, devuelve error en vez de confirmar, para que la vista
+/// no dé por borrada una entrada que reaparecería tras reiniciar.
 #[tauri::command]
 pub fn clipboard_delete(id: u64) -> Result<(), String> {
-    if store::forget(id) {
-        Ok(())
-    } else {
-        Err(format!("no existe la entrada {id}"))
+    match store::forget(id) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!("no existe la entrada {id}")),
+        Err(error) => Err(error),
     }
 }
 
-/// Vacía el historial. No toca el portapapeles vivo, sólo lo recordado.
+/// Vacía el historial. No toca el portapapeles vivo, sólo lo recordado. Con la
+/// persistencia encendida el vaciado es durable (vasak-desktop#370): si no se pudo
+/// vaciar el disco, devuelve error en vez de confirmar.
 #[tauri::command]
-pub fn clipboard_clear() {
-    store::clear();
+pub fn clipboard_clear() -> Result<(), String> {
+    store::clear()
 }
 
 #[cfg(test)]
@@ -373,7 +379,7 @@ mod command_tests {
     #[test]
     fn leer_elegir_y_limpiar_el_historial() {
         let _serie = en_serie();
-        store::clear();
+        store::clear().unwrap();
         assert!(clipboard_history().is_empty());
 
         store::remember("alfa".into());
@@ -397,7 +403,7 @@ mod command_tests {
         assert!(clipboard_pick(999_999).is_err());
         assert_eq!(clipboard_history().len(), 2);
 
-        clipboard_clear();
+        clipboard_clear().unwrap();
         assert!(clipboard_history().is_empty());
     }
 
@@ -412,7 +418,7 @@ mod command_tests {
     #[test]
     fn fijar_y_soltar_por_comando_y_error_si_no_existe() {
         let _serie = en_serie();
-        store::clear();
+        store::clear().unwrap();
         store::remember("alfa".into());
         store::remember("beta".into());
         let alfa = id_de("alfa");
@@ -439,13 +445,13 @@ mod command_tests {
 
         let error = clipboard_set_pinned(999_999, true).unwrap_err();
         assert!(error.contains("999999"));
-        store::clear();
+        store::clear().unwrap();
     }
 
     #[test]
     fn borrar_por_comando_entierra_el_texto_hasta_vaciar_el_historial() {
         let _serie = en_serie();
-        store::clear();
+        store::clear().unwrap();
         store::remember("alfa".into());
         store::remember("beta".into());
         let alfa = id_de("alfa");
@@ -463,10 +469,10 @@ mod command_tests {
         assert!(!clipboard_history().iter().any(|e| e.text == "alfa"));
 
         // Vaciar el historial también olvida la tumba.
-        clipboard_clear();
+        clipboard_clear().unwrap();
         store::remember("alfa".into());
         assert!(clipboard_history().iter().any(|e| e.text == "alfa"));
-        store::clear();
+        store::clear().unwrap();
     }
 }
 
@@ -485,7 +491,7 @@ mod persistence_tests {
     impl Escenario {
         fn nuevo() -> Self {
             store::disable_persistence();
-            store::clear();
+            store::clear().unwrap();
             let dir =
                 std::env::temp_dir().join(format!("vasak-clip-global-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&dir).unwrap();
@@ -509,7 +515,8 @@ mod persistence_tests {
     impl Drop for Escenario {
         fn drop(&mut self) {
             store::disable_persistence();
-            store::clear();
+            // Persistencia ya apagada: el vaciado es en memoria y no puede fallar.
+            let _ = store::clear();
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
@@ -598,7 +605,7 @@ mod persistence_tests {
             .find(|e| e.text == "borrar")
             .unwrap()
             .id;
-        assert!(store::forget(id));
+        assert!(store::forget(id).unwrap());
 
         let cargado = esc.disco();
         assert!(!cargado.ring.iter().any(|e| e.text == "borrar"));
@@ -607,7 +614,7 @@ mod persistence_tests {
 
         // Un arranque nuevo: se siembra del disco y la fuente reofrece el texto.
         store::disable_persistence();
-        store::clear();
+        store::clear().unwrap();
         let db = persist::Db::open(&esc.archivo()).unwrap();
         let loaded = db.load().unwrap();
         store::enable_persistence(db, store::RetentionPolicy::default(), loaded);
@@ -621,6 +628,207 @@ mod persistence_tests {
         );
     }
 
+    /// Deja el directorio de la base en sólo lectura mientras vive: el próximo
+    /// volcado no puede crear el `-journal` y falla de forma determinista. Al
+    /// soltarse —también si la prueba falla— restaura los permisos para que el
+    /// teardown pueda borrar el directorio.
+    struct DiscoRoto(std::path::PathBuf);
+
+    impl DiscoRoto {
+        fn nuevo(esc: &Escenario) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&esc.0, std::fs::Permissions::from_mode(0o500)).unwrap();
+            Self(esc.0.clone())
+        }
+    }
+
+    impl Drop for DiscoRoto {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    /// Un arranque nuevo: se apaga, se vacía la memoria y se siembra del disco.
+    fn reiniciar(esc: &Escenario) {
+        store::disable_persistence();
+        store::clear().unwrap();
+        encender(esc, store::RetentionPolicy::default());
+    }
+
+    fn textos_en_memoria() -> Vec<String> {
+        store::snapshot().into_iter().map(|e| e.text).collect()
+    }
+
+    #[test]
+    fn borrar_con_el_disco_roto_no_confirma_y_no_resucita() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        store::remember("conservar".into());
+        store::remember("borrar".into());
+        let id = store::snapshot()
+            .iter()
+            .find(|e| e.text == "borrar")
+            .unwrap()
+            .id;
+
+        let resultado = {
+            let _roto = DiscoRoto::nuevo(&esc);
+            store::forget(id)
+        };
+
+        // No se confirma un borrado que el disco no reflejó.
+        let error = resultado.expect_err("un volcado fallido no puede confirmar el borrado");
+        assert!(error.contains("no se pudo borrar del disco"), "{error}");
+        // La memoria se revirtió: el ítem sigue y en su lugar.
+        assert_eq!(textos_en_memoria(), ["borrar", "conservar"]);
+        // El disco sigue igual que la memoria, sin tumba.
+        let en_disco = esc.disco();
+        assert_eq!(
+            en_disco
+                .ring
+                .iter()
+                .map(|e| e.text.as_str())
+                .collect::<Vec<_>>(),
+            ["borrar", "conservar"]
+        );
+        assert!(!en_disco.hidden.contains(&store::digest("borrar")));
+        // Un reinicio lo encuentra, y la fuente puede reofrecerlo sin duplicarlo.
+        reiniciar(&esc);
+        assert_eq!(textos_en_memoria(), ["borrar", "conservar"]);
+        // Y una vez sano el disco, el borrado se puede reintentar y sí es durable.
+        let id = store::snapshot()[0].id;
+        assert_eq!(store::forget(id), Ok(true));
+        assert_eq!(esc.textos_en_disco(), ["conservar"]);
+    }
+
+    #[test]
+    fn borrar_con_el_disco_roto_conserva_la_tumba_previa() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        store::remember("viejo".into());
+        let viejo = store::snapshot()[0].id;
+        assert_eq!(store::forget(viejo), Ok(true));
+        store::remember("nuevo".into());
+        let nuevo = store::snapshot()[0].id;
+        {
+            let _roto = DiscoRoto::nuevo(&esc);
+            assert!(store::forget(nuevo).is_err());
+        }
+        // La tumba del borrado anterior sigue; la del fallido no quedó.
+        let en_disco = esc.disco();
+        assert!(en_disco.hidden.contains(&store::digest("viejo")));
+        assert!(!en_disco.hidden.contains(&store::digest("nuevo")));
+        store::remember("viejo".into());
+        assert_eq!(textos_en_memoria(), ["nuevo"]);
+    }
+
+    #[test]
+    fn limpiar_con_el_disco_roto_no_confirma_y_restaura() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        store::remember("uno".into());
+        store::remember("dos".into());
+        let id = store::snapshot()
+            .iter()
+            .find(|e| e.text == "uno")
+            .unwrap()
+            .id;
+        assert_eq!(store::forget(id), Ok(true));
+        store::remember("tres".into());
+
+        let resultado = {
+            let _roto = DiscoRoto::nuevo(&esc);
+            store::clear()
+        };
+
+        let error = resultado.expect_err("un volcado fallido no puede confirmar el vaciado");
+        assert!(error.contains("no se pudo limpiar el historial"), "{error}");
+        // Se restauró el historial y la tumba.
+        assert_eq!(textos_en_memoria(), ["tres", "dos"]);
+        let en_disco = esc.disco();
+        assert_eq!(
+            en_disco
+                .ring
+                .iter()
+                .map(|e| e.text.as_str())
+                .collect::<Vec<_>>(),
+            ["tres", "dos"]
+        );
+        assert!(en_disco.hidden.contains(&store::digest("uno")));
+        store::remember("uno".into());
+        assert_eq!(textos_en_memoria(), ["tres", "dos"], "la tumba se restauró");
+        // Tras reiniciar sigue todo.
+        reiniciar(&esc);
+        assert_eq!(textos_en_memoria(), ["tres", "dos"]);
+    }
+
+    #[test]
+    fn el_comando_de_borrar_propaga_el_error_del_disco_y_el_item_sigue() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        store::remember("queda".into());
+        let id = store::snapshot()[0].id;
+        let resultado = {
+            let _roto = DiscoRoto::nuevo(&esc);
+            clipboard_delete(id)
+        };
+        let error = resultado.expect_err("el comando no puede confirmar un borrado no durable");
+        assert!(error.contains("no se pudo borrar del disco"), "{error}");
+        assert_eq!(textos_en_memoria(), ["queda"]);
+        assert_eq!(esc.textos_en_disco(), ["queda"]);
+    }
+
+    #[test]
+    fn el_comando_de_limpiar_propaga_el_error_del_disco_y_restaura() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        store::remember("uno".into());
+        store::remember("dos".into());
+        let resultado = {
+            let _roto = DiscoRoto::nuevo(&esc);
+            clipboard_clear()
+        };
+        let error = resultado.expect_err("el comando no puede confirmar un vaciado no durable");
+        assert!(error.contains("no se pudo limpiar el historial"), "{error}");
+        assert_eq!(textos_en_memoria(), ["dos", "uno"]);
+        assert_eq!(esc.textos_en_disco(), ["dos", "uno"]);
+    }
+
+    #[test]
+    fn con_el_disco_sano_borrar_y_limpiar_confirman() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        encender(&esc, store::RetentionPolicy::default());
+        store::remember("a".into());
+        store::remember("b".into());
+        let id = store::snapshot()[0].id;
+        assert_eq!(store::forget(id), Ok(true));
+        assert_eq!(store::forget(id), Ok(false), "ya no existe");
+        assert_eq!(esc.textos_en_disco(), ["a"]);
+        assert_eq!(store::clear(), Ok(()));
+        assert!(esc.textos_en_disco().is_empty());
+    }
+
+    #[test]
+    fn sin_persistencia_borrar_y_limpiar_confirman_sin_tocar_disco() {
+        let _serie = en_serie();
+        let esc = Escenario::nuevo();
+        store::remember("efimero".into());
+        let id = store::snapshot()[0].id;
+        assert_eq!(store::forget(id), Ok(true));
+        assert_eq!(store::forget(id), Ok(false));
+        store::remember("otro".into());
+        assert_eq!(store::clear(), Ok(()));
+        assert!(store::snapshot().is_empty());
+        assert_eq!(std::fs::read_dir(&esc.0).unwrap().count(), 0);
+    }
+
     #[test]
     fn el_arranque_recupera_el_historial_y_no_repite_ids() {
         let _serie = en_serie();
@@ -631,7 +839,7 @@ mod persistence_tests {
         let ids: HashSet<u64> = store::snapshot().iter().map(|e| e.id).collect();
 
         store::disable_persistence();
-        store::clear();
+        store::clear().unwrap();
         let db = persist::Db::open(&esc.archivo()).unwrap();
         // `clear` con la persistencia apagada no tocó el disco.
         let loaded = db.load().unwrap();
@@ -656,7 +864,7 @@ mod persistence_tests {
             store::remember(texto.into());
         }
         store::disable_persistence();
-        store::clear();
+        store::clear().unwrap();
         let db = persist::Db::open(&esc.archivo()).unwrap();
         let loaded = db.load().unwrap();
         let policy = store::RetentionPolicy {
@@ -739,7 +947,7 @@ mod persistence_tests {
         encender(&esc, store::RetentionPolicy::default());
         store::remember("clave-borrada-QWERTY".into());
         let id = store::snapshot()[0].id;
-        assert!(store::forget(id));
+        assert!(store::forget(id).unwrap());
         let crudo = std::fs::read(esc.archivo()).unwrap();
         let aguja = b"clave-borrada-QWERTY";
         assert!(!crudo.windows(aguja.len()).any(|v| v == aguja));
@@ -768,7 +976,7 @@ mod persistence_tests {
         let esc = Escenario::nuevo();
         encender(&esc, store::RetentionPolicy::default());
         store::remember("a".into());
-        store::clear();
+        store::clear().unwrap();
         let disco = esc.disco();
         assert!(disco.ring.is_empty());
         assert!(disco.hidden.is_empty());
