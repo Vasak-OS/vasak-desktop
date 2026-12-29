@@ -418,6 +418,17 @@ pub async fn connect_request_pairing(app: AppHandle, device_id: String) -> bool 
         .unwrap_or(false)
 }
 
+/// Builds the `ConfirmPairing` arguments for the daemon. Extracted so a test can
+/// pin that `verification` (the SAS) travels in the payload and is not dropped:
+/// the daemon now requires it to accept a confirmation.
+fn confirm_pairing_args(
+    device_id: &str,
+    verification: &str,
+    accept: bool,
+) -> (String, String, bool) {
+    (device_id.to_string(), verification.to_string(), accept)
+}
+
 /// Confirms or rejects the pending pairing request, clearing it only once the
 /// daemon has acknowledged the decision, and only the request that was answered.
 ///
@@ -438,7 +449,7 @@ pub async fn connect_confirm_pairing(
     let result = call::<_, bool>(
         &app,
         "ConfirmPairing",
-        &(device_id.clone(), verification.clone(), accept),
+        &confirm_pairing_args(&device_id, &verification, accept),
     )
     .await;
     if result.is_ok() {
