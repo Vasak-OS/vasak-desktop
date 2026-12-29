@@ -435,7 +435,12 @@ pub async fn connect_confirm_pairing(
     verification: String,
     accept: bool,
 ) -> Result<bool, String> {
-    let result = call::<_, bool>(&app, "ConfirmPairing", &(device_id.clone(), accept)).await;
+    let result = call::<_, bool>(
+        &app,
+        "ConfirmPairing",
+        &(device_id.clone(), verification.clone(), accept),
+    )
+    .await;
     if result.is_ok() {
         if let Some(state) = app.try_state::<PendingPairing>() {
             if let Ok(mut pending) = state.0.lock() {
