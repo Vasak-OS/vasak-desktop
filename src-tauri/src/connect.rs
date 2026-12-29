@@ -418,6 +418,17 @@ pub async fn connect_request_pairing(app: AppHandle, device_id: String) -> bool 
         .unwrap_or(false)
 }
 
+/// Builds the `ConfirmPairing` arguments for the daemon. Extracted so a test can
+/// pin that `verification` (the SAS) travels in the payload and is not dropped:
+/// the daemon now requires it to accept a confirmation.
+fn confirm_pairing_args(
+    device_id: &str,
+    verification: &str,
+    accept: bool,
+) -> (String, String, bool) {
+    (device_id.to_string(), verification.to_string(), accept)
+}
+
 /// Confirms or rejects the pending pairing request, clearing it only once the
 /// daemon has acknowledged the decision, and only the request that was answered.
 ///
@@ -435,7 +446,12 @@ pub async fn connect_confirm_pairing(
     verification: String,
     accept: bool,
 ) -> Result<bool, String> {
-    let result = call::<_, bool>(&app, "ConfirmPairing", &(device_id.clone(), accept)).await;
+    let result = call::<_, bool>(
+        &app,
+        "ConfirmPairing",
+        &confirm_pairing_args(&device_id, &verification, accept),
+    )
+    .await;
     if result.is_ok() {
         if let Some(state) = app.try_state::<PendingPairing>() {
             if let Ok(mut pending) = state.0.lock() {
@@ -640,5 +656,23 @@ mod tests {
         assert!(!second_screen_caller_allowed("panel"));
         assert!(!second_screen_caller_allowed(""));
         assert!(!second_screen_caller_allowed("connect_extra"));
+    }
+
+    #[test]
+    fn el_sas_viaja_en_el_medio_del_payload_de_confirmar_el_pareo() {
+        use super::confirm_pairing_args;
+        assert_eq!(
+            confirm_pairing_args("dev", "123456", true),
+            ("dev".to_string(), "123456".to_string(), true)
+        );
+    }
+
+    #[test]
+    fn al_rechazar_el_pareo_el_sas_y_el_dispositivo_se_conservan() {
+        use super::confirm_pairing_args;
+        let (device, sas, accept) = confirm_pairing_args("dev", "654321", false);
+        assert_eq!(device, "dev");
+        assert_eq!(sas, "654321");
+        assert!(!accept);
     }
 }
