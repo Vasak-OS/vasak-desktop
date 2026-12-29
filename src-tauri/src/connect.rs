@@ -657,4 +657,22 @@ mod tests {
         assert!(!second_screen_caller_allowed(""));
         assert!(!second_screen_caller_allowed("connect_extra"));
     }
+
+    #[test]
+    fn el_sas_viaja_en_el_medio_del_payload_de_confirmar_el_pareo() {
+        use super::confirm_pairing_args;
+        assert_eq!(
+            confirm_pairing_args("dev", "123456", true),
+            ("dev".to_string(), "123456".to_string(), true)
+        );
+    }
+
+    #[test]
+    fn al_rechazar_el_pareo_el_sas_y_el_dispositivo_se_conservan() {
+        use super::confirm_pairing_args;
+        let (device, sas, accept) = confirm_pairing_args("dev", "654321", false);
+        assert_eq!(device, "dev");
+        assert_eq!(sas, "654321");
+        assert!(!accept);
+    }
 }
