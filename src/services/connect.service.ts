@@ -31,6 +31,31 @@ export const listConnectDevices = (): Promise<ConnectDevice[]> =>
 export const listConnectApps = (serial: string, refresh = false): Promise<ConnectApp[]> =>
 	invoke<ConnectApp[]>('connect_list_apps', { serial, refresh });
 
+/**
+ * Calls `handler` with a phone's serial each time the daemon finishes
+ * extracting that phone's app icons in the background and emits `AppsUpdated`.
+ * Returns the unsubscribe function.
+ *
+ * The daemon now answers `connect_list_apps` at once with whatever icons are
+ * already cached and extracts the rest off the critical path; when it is done it
+ * emits this so the open menu can re-read the list — an instant cache hit — and
+ * show the icons live instead of only on the next open.
+ */
+export const onConnectAppsUpdated = (handler: (serial: string) => void): (() => void) =>
+	eventBus.subscribe<string>('connect-apps-updated', handler);
+
+/**
+ * Whether an `AppsUpdated` signal for `updatedSerial` should refresh the menu:
+ * only when that phone is the one the menu is currently showing. A signal for
+ * another phone, or when none is selected — the menu is closed as far as apps
+ * go — is a no-op, because the daemon has already cached the icons and the next
+ * open of that phone will pick them up.
+ */
+export const appsUpdateMatchesOpenMenu = (
+	selectedSerial: string,
+	updatedSerial: string
+): boolean => selectedSerial !== '' && selectedSerial === updatedSerial;
+
 /** Opens an app in its own window. Resolves to the pid of its scrcpy process. */
 export const launchConnectApp = (serial: string, pkg: string): Promise<number> =>
 	invoke<number>('connect_launch_app', { serial, package: pkg });

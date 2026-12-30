@@ -28,11 +28,13 @@ import type {
 	ConnectRunningApp,
 } from '@/interfaces/connect';
 import {
+	appsUpdateMatchesOpenMenu,
 	confirmConnectPairing,
 	launchConnectApp,
 	listConnectApps,
 	listConnectDevices,
 	listConnectRunning,
+	onConnectAppsUpdated,
 	pendingConnectPairing,
 	stopConnectApp,
 } from '@/services/connect.service';
@@ -245,6 +247,18 @@ onMounted(async () => {
 		subscriptions.map(([event, handler]) =>
 			listen(event, handler).then((un) => unlisteners.push(un))
 		)
+	);
+
+	// Los íconos de las apps se extraen en segundo plano: el demonio avisa con
+	// `AppsUpdated(serial)` cuando terminó. Si el menú está mostrando ese
+	// teléfono, se vuelve a leer la lista —ahora un acierto de caché, al
+	// instante— y los íconos aparecen en vivo sin remontar la lista (la clave
+	// por `package` deja que sólo cambie el `<img>`). Una señal de otro teléfono,
+	// o con ninguno seleccionado, no hace nada.
+	unlisteners.push(
+		onConnectAppsUpdated((serial) => {
+			if (appsUpdateMatchesOpenMenu(selected.value, serial)) void loadApps(false);
+		})
 	);
 
 	document.addEventListener('keydown', onKeydown);
