@@ -51,10 +51,8 @@ export const onConnectAppsUpdated = (handler: (serial: string) => void): (() => 
  * go — is a no-op, because the daemon has already cached the icons and the next
  * open of that phone will pick them up.
  */
-export const appsUpdateMatchesOpenMenu = (
-	selectedSerial: string,
-	updatedSerial: string
-): boolean => selectedSerial !== '' && selectedSerial === updatedSerial;
+export const appsUpdateMatchesOpenMenu = (selectedSerial: string, updatedSerial: string): boolean =>
+	selectedSerial !== '' && selectedSerial === updatedSerial;
 
 /** Opens an app in its own window. Resolves to the pid of its scrcpy process. */
 export const launchConnectApp = (serial: string, pkg: string): Promise<number> =>
