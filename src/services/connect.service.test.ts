@@ -8,8 +8,10 @@ import type {
 } from '@/interfaces/connect';
 import { eventBus } from '@/tools/event.bus';
 import {
+	appsUpdateMatchesOpenMenu,
 	confirmConnectPairing,
 	listConnectPeers,
+	onConnectAppsUpdated,
 	onSecondScreenChanged,
 	pendingConnectPairing,
 	requestConnectPairing,
@@ -217,5 +219,54 @@ describe('servicio de segunda pantalla de connect', () => {
 			expect(received).toEqual([]);
 			unsubscribe();
 		});
+	});
+});
+
+describe('refresco en vivo de las apps del teléfono', () => {
+	beforeEach(() => {
+		clearMocks();
+		mockIPC(() => undefined, { shouldMockEvents: true });
+	});
+
+	test('el servicio expone el suscriptor y el predicado como funciones', async () => {
+		const service = await import('./connect.service');
+		expect(typeof service.onConnectAppsUpdated).toBe('function');
+		expect(typeof service.appsUpdateMatchesOpenMenu).toBe('function');
+	});
+
+	test('el evento connect-apps-updated llama al handler con el serial y deja de hacerlo al desuscribir', async () => {
+		const received: string[] = [];
+		const unsubscribe = onConnectAppsUpdated((serial) => received.push(serial));
+		await eventBus.whenReady('connect-apps-updated');
+
+		await emit('connect-apps-updated', 'SERIAL123');
+		expect(received).toEqual(['SERIAL123']);
+
+		unsubscribe();
+		await emit('connect-apps-updated', 'SERIAL456');
+		expect(received).toEqual(['SERIAL123']);
+	});
+
+	test('onConnectAppsUpdated ignora los eventos de otro nombre', async () => {
+		const received: string[] = [];
+		const unsubscribe = onConnectAppsUpdated((serial) => received.push(serial));
+		await eventBus.whenReady('connect-apps-updated');
+
+		await emit('connect-webcam-changed', 'SERIAL123');
+		expect(received).toEqual([]);
+		unsubscribe();
+	});
+
+	test('con el menú abierto para ese serial la señal refresca', () => {
+		expect(appsUpdateMatchesOpenMenu('abc', 'abc')).toBe(true);
+	});
+
+	test('con el menú cerrado la señal no hace nada', () => {
+		expect(appsUpdateMatchesOpenMenu('', 'abc')).toBe(false);
+		expect(appsUpdateMatchesOpenMenu('', '')).toBe(false);
+	});
+
+	test('la señal de otro teléfono no hace nada', () => {
+		expect(appsUpdateMatchesOpenMenu('abc', 'xyz')).toBe(false);
 	});
 });
