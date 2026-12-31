@@ -526,6 +526,16 @@ fn dispatch_connect_signal(app: &AppHandle, member: &str, message: &zbus::Messag
                 let _ = app.emit("connect-app-closed", (serial, package));
             }
         }
+        // Los íconos de las apps de este teléfono terminaron de extraerse en
+        // segundo plano y ya están en la caché del demonio. El menú, si está
+        // abierto para este `serial`, vuelve a leer `ListApps` —ahora un acierto
+        // de caché instantáneo— y muestra los íconos en vivo. Sin este puente
+        // aparecen recién en la próxima apertura.
+        "AppsUpdated" => {
+            if let Ok(serial) = message.body().deserialize::<String>() {
+                let _ = app.emit("connect-apps-updated", serial);
+            }
+        }
         // The stream can stop without anybody asking: the phone locks,
         // or one of its own apps takes the camera. A switch left
         // showing "on" after that is worse than no switch, because the

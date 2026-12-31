@@ -28,11 +28,13 @@ import type {
 	ConnectRunningApp,
 } from '@/interfaces/connect';
 import {
+	appsUpdateMatchesOpenMenu,
 	confirmConnectPairing,
 	launchConnectApp,
 	listConnectApps,
 	listConnectDevices,
 	listConnectRunning,
+	onConnectAppsUpdated,
 	pendingConnectPairing,
 	stopConnectApp,
 } from '@/services/connect.service';
@@ -92,6 +94,39 @@ const loadApps = async (refresh = false) => {
 		apps.value = [];
 	} finally {
 		loading.value = false;
+	}
+};
+
+/**
+ * Refresco en vivo de los íconos cuando el demonio avisa `AppsUpdated`. A
+ * diferencia de `loadApps`, no toca `loading`: así la lista no se desmonta ni
+ * pierde el scroll —que es justo el punto del refresco en vivo— y la relectura
+ * reemplaza sólo los `<img>` (la clave por `package` conserva cada `<li>`).
+ * Además descarta la respuesta si ya no corresponde: si mientras se leía la
+ * persona cambió de teléfono (una respuesta tardía para A no puede pisar las
+ * apps de B, control por `serial`), o si arrancó un refresco más nuevo del mismo
+ * teléfono (`appsRefreshSeq`): si dos `AppsUpdated` del mismo teléfono resuelven
+ * fuera de orden, sólo escribe el último que arrancó, nunca uno viejo sobre uno
+ * nuevo. Un fallo no borra la lista visible ni muestra un error; los íconos no
+ * se actualizan esta vez y nada más.
+ */
+let appsRefreshSeq = 0;
+
+const refreshAppsIcons = async (serial: string) => {
+	const seq = ++appsRefreshSeq;
+	try {
+		const fresh = await listConnectApps(serial, false);
+		if (seq === appsRefreshSeq && selected.value === serial) {
+			apps.value = fresh;
+			// Si la lectura anterior había fallado —el teléfono todavía no aceptaba
+			// el permiso de depuración, el caso más común—, un refresco exitoso
+			// limpia ese error: sin esto el template seguiría mostrando el
+			// `AlertMessage` en vez de la lista ya recuperada. Un fallo del refresco
+			// queda en silencio (el `catch`), sin pisar la lista ni mostrar error.
+			errorMessage.value = '';
+		}
+	} catch (error) {
+		logError('No se pudieron refrescar los íconos de las apps del teléfono:', error);
 	}
 };
 
@@ -211,6 +246,20 @@ onMounted(async () => {
 		}
 	);
 	unlisteners.push(pairingUnlisten);
+
+	// Los íconos de las apps se extraen en segundo plano; el demonio avisa con
+	// `AppsUpdated(serial)` al terminar. Se suscribe y se espera a que el listener
+	// nativo quede enganchado ANTES de la lectura inicial de apps: así un
+	// `AppsUpdated` emitido en el hueco entre suscribir y enganchar —el `listen()`
+	// es asíncrono— no se pierde, porque la lectura ve su efecto y lo posterior
+	// llega por el evento. Si el menú muestra ese teléfono, `refreshAppsIcons`
+	// vuelve a leer la lista —un acierto de caché, al instante— en vivo. Otro
+	// teléfono, o ninguno seleccionado, no hace nada.
+	const appsUpdated = onConnectAppsUpdated((serial) => {
+		if (appsUpdateMatchesOpenMenu(selected.value, serial)) void refreshAppsIcons(serial);
+	});
+	unlisteners.push(appsUpdated.unsubscribe);
+	await appsUpdated.ready;
 
 	await loadDevices();
 	running.value = await listConnectRunning();
