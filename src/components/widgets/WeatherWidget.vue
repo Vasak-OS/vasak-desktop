@@ -271,11 +271,12 @@ const chartNodes = computed(() =>
 );
 
 /**
- * El texto para quien no ve el gráfico (lector de pantalla). El gráfico va con
- * `role="img"`, que oculta sus partes a la tecnología de asistencia; sin un
- * equivalente de texto, la hora, la temperatura y la lluvia de cada punto se
- * perderían. Se arma la lista hora por hora —«22 h, 21°, lluvia 80 %»— con las
- * mismas cifras ya formateadas; la lluvia se nombra sólo cuando hay dato.
+ * El texto para quien no ve el gráfico (lector de pantalla). Las bandas del
+ * gráfico son decorativas (`aria-hidden`) y este texto, en un elemento
+ * `sr-only`, es su equivalente: sin él, la hora, la temperatura y la lluvia de
+ * cada punto se perderían. Se arma la lista hora por hora —«22 h, 21°, lluvia
+ * 80 %»— con las mismas cifras ya formateadas; la lluvia se nombra sólo cuando
+ * hay dato.
  */
 const chartDescription = computed(() => {
 	const rainLabel = t('components.WeatherWidget.rain');
@@ -469,11 +470,12 @@ const layout = computed(() =>
         v-if="day && layout.showHourly && chart.points.length"
         class="hourly-chart flex min-w-0 shrink-0 flex-col gap-[0.5cqmin]"
         style="height: clamp(56px, 22cqmin, 88px)"
-        role="img"
-        :aria-label="chartDescription"
       >
+        <!-- El equivalente de texto; las bandas visuales de abajo son
+             decorativas (aria-hidden) y no se leen dos veces. -->
+        <span class="sr-only">{{ chartDescription }}</span>
         <!-- La temperatura de cada hora, sobre la curva (el área recortada). -->
-        <div class="relative min-h-0 flex-[3]">
+        <div aria-hidden="true" class="relative min-h-0 flex-[3]">
           <div
             class="hourly-chart__area absolute inset-0"
             :style="{ clipPath: tempArea, '-webkit-clip-path': tempArea }"
@@ -499,7 +501,7 @@ const layout = computed(() =>
              banda entera se omite cuando ninguna hora trae probabilidad, y una
              hora sin dato no dibuja barra: así un cero conocido (una barra mínima)
              no se confunde con «sin dato» (ninguna barra). -->
-        <div v-if="chart.hasRain" class="relative min-h-0 flex-[2]">
+        <div v-if="chart.hasRain" aria-hidden="true" class="relative min-h-0 flex-[2]">
           <span
             v-for="node in chartNodes"
             v-show="node.rain !== null"
@@ -510,7 +512,7 @@ const layout = computed(() =>
           ></span>
         </div>
         <!-- La hora de cada punto, al pie. -->
-        <div class="relative h-[14px] shrink-0">
+        <div aria-hidden="true" class="relative h-[14px] shrink-0">
           <span
             v-for="node in chartNodes"
             :key="`hour-${node.key}`"
