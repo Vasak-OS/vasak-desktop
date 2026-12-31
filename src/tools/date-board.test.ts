@@ -31,6 +31,7 @@ import {
 	weatherIcon,
 	weatherRings,
 } from '@/tools/date-board';
+import { hourlyChart } from '@/tools/weather-widget';
 import { hourLabel } from '../../tests/support/hour-label';
 
 const occurrence = (extra: Partial<CalendarOccurrence> = {}): CalendarOccurrence => ({
@@ -203,7 +204,7 @@ describe('el arco de las próximas horas', () => {
 			daily: { time: ['2026-03-22'], temperature_2m_max: [12] },
 		};
 
-		const empty = { hours: [], current: null, utcOffsetSeconds: 0 };
+		const empty = { hours: [], current: null, utcOffsetSeconds: 0, rain: [] };
 		expect(upcomingHours(old, here(2026, 2, 22, 22))).toEqual(empty);
 		expect(upcomingHours(forecast(), here(2026, 2, 25, 10))).toEqual(empty);
 		expect(upcomingHours(null, here(2026, 2, 22))).toEqual(empty);
@@ -642,5 +643,65 @@ describe('las horas del arco se muestran en la zona del lugar (vasak-desktop#371
 			expect(utcOffsetSeconds).toBe(0);
 			expect(labelsOf(hours, utcOffsetSeconds).slice(0, 3)).toEqual(['22:00', '23:00', '00:00']);
 		}
+	});
+});
+
+describe('la lluvia de cada hora del arco y el gráfico por hora (vasak-desktop#338)', () => {
+	test('rain va en paralelo con hours: la probabilidad de cada hora, hora a hora', () => {
+		// 22:00 del 22/03: dos horas del primer día (10 %) y cinco del segundo (80 %).
+		const { hours, rain } = upcomingHours(forecast(), here(2026, 2, 22, 22));
+		expect(hours).toHaveLength(ARC_HOURS);
+		expect(rain).toHaveLength(hours.length);
+		expect(rain).toEqual([10, 10, 80, 80, 80, 80, 80]);
+	});
+
+	test('rain no se desalinea cuando la ventana se recorta al final del pronóstico', () => {
+		const { hours, rain } = upcomingHours(forecast(), here(2026, 2, 23, 21, 5));
+		expect(hours).toHaveLength(3);
+		expect(rain).toEqual([80, 80, 80]);
+	});
+
+	test('sin probabilidad en el pronóstico, cada hora lleva null', () => {
+		const weather = forecast();
+		delete weather.hourly?.precipitation_probability;
+		const { hours, rain } = upcomingHours(weather, here(2026, 2, 22, 10));
+		expect(rain).toHaveLength(hours.length);
+		expect(rain.every((value) => value === null)).toBe(true);
+	});
+
+	test('con menos probabilidades que horas, las que faltan son null y no se corren', () => {
+		const weather = forecast();
+		const hourly = weather.hourly;
+		if (!hourly) throw new Error('el pronóstico de prueba trae horas');
+		hourly.precipitation_probability = [5, 6, 7];
+		const { hours, rain } = upcomingHours(weather, here(2026, 2, 22, 1));
+		expect(rain).toHaveLength(hours.length);
+		expect(rain).toEqual([6, 7, null, null, null, null, null]);
+	});
+
+	test('el gráfico armado con la salida real del arco queda alineado con las horas', () => {
+		const arc = upcomingHours(forecast(), here(2026, 2, 22, 22));
+		const chart = hourlyChart(arc);
+
+		expect(chart.points).toHaveLength(ARC_HOURS);
+		expect(chart.points[0]?.x).toBe(0);
+		expect(chart.points[ARC_HOURS - 1]?.x).toBe(1);
+		expect(chart.points.map((point) => point.isNow)).toEqual([
+			true,
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+		]);
+		expect(chart.points.map((point) => point.rain)).toEqual(arc.rain);
+		expect(chart.points.map((point) => point.temperature)).toEqual(
+			arc.hours.map((hour) => hour.temperature)
+		);
+		// El fixture sube un grado por hora: 22 °C a las 22 y 28 °C seis horas después.
+		expect(chart.minTemp).toBe(22);
+		expect(chart.maxTemp).toBe(28);
+		expect(chart.hasRain).toBe(true);
 	});
 });

@@ -15,12 +15,20 @@ import {
 	dayWeather,
 	type ForecastData,
 	placeNow,
+	upcomingHours,
 	wallDate,
 	weatherIcon,
 	weatherRings,
 } from '@/tools/date-board';
 import { weatherDaylight, weatherScene } from '@/tools/weather-scene';
-import { canStep, dayOptions, stepDate, weatherLayout, weatherTiles } from '@/tools/weather-widget';
+import {
+	canStep,
+	dayOptions,
+	hourlyChart,
+	stepDate,
+	weatherLayout,
+	weatherTiles,
+} from '@/tools/weather-widget';
 
 /**
  * El widget de clima del escritorio, con la estética del clima del tablero de
@@ -174,6 +182,87 @@ const tiles = computed(() =>
 		},
 		timeLabel
 	)
+);
+
+// ── El gráfico de las próximas horas (vasak-desktop#338) ─────────────────────────
+
+/**
+ * Las próximas horas, las mismas que el arco del tablero de fecha: la actual y
+ * las que siguen, siempre desde «ahora» (no del día elegido con las flechas),
+ * como el reloj del tablero. `upcomingHours` ya resuelve la ventana y la zona del
+ * lugar; acá sólo se las convierte en puntos (`hourlyChart`).
+ */
+const arc = computed(() =>
+	upcomingHours(forecast.value, weatherNow.value, (code) => describe(code))
+);
+const chart = computed(() => hourlyChart(arc.value));
+
+/**
+ * La hora de cada punto, en el reloj de 24 horas de la zona del lugar. Los
+ * instantes del arco están anclados al desfase del lugar (`utc_offset_seconds`);
+ * formatearlos con ese mismo desfase da la hora de pared del lugar sin correrla
+ * con la zona de la máquina (vasak-desktop#357). Sin desfase —un pronóstico
+ * viejo— se usa la de la máquina.
+ */
+const arcTimeZone = computed<string | undefined>(() => {
+	const seconds = arc.value.utcOffsetSeconds;
+	if (!Number.isFinite(seconds)) return undefined;
+	const sign = seconds < 0 ? '-' : '+';
+	const total = Math.abs(Math.round(seconds / 60));
+	const hh = String(Math.floor(total / 60)).padStart(2, '0');
+	const mm = String(total % 60).padStart(2, '0');
+	return `${sign}${hh}:${mm}`;
+});
+const hourFormat = computed(
+	() =>
+		new Intl.DateTimeFormat(undefined, {
+			hour: '2-digit',
+			hour12: false,
+			timeZone: arcTimeZone.value,
+		})
+);
+function hourText(time: Date | string): string {
+	const date = time instanceof Date ? time : new Date(time);
+	return Number.isNaN(date.getTime()) ? '' : hourFormat.value.format(date);
+}
+
+/**
+ * El gráfico por hora, dibujado con HTML y CSS (sin SVG en línea: en el
+ * escritorio los SVG salen del tema del sistema o de la librería, no de un
+ * componente —ver la guardia de diseño—). `hourlyChart` entrega las coordenadas
+ * de 0 a 1; acá sólo se las pasa a porcentajes y se formatean los textos, glue de
+ * dibujo (fuera de la cobertura de Sonar).
+ *
+ * Cada hora se ancla en su `x` (centrada con `translateX(-50%)` en el `<style>`):
+ * la temperatura arriba, su barra de lluvia abajo y la etiqueta de la hora al
+ * pie. La curva de temperatura es el borde superior de un área recortada con
+ * `clip-path` —el mismo dato de los puntos—, que da la forma del «arco» sin un
+ * trazo SVG. La `y` se mete un poco hacia adentro de la banda (de 6 % a 94 %)
+ * para que el máximo y el mínimo no queden pegados al borde.
+ */
+const bandPercent = (y: number) => 6 + y * 88;
+const tempArea = computed(() => {
+	const points = chart.value.points;
+	if (points.length === 0) return 'none';
+	const vertices = points
+		.map((point) => `${(point.x * 100).toFixed(2)}% ${bandPercent(point.y).toFixed(2)}%`)
+		.join(', ');
+	return `polygon(0% 100%, ${vertices}, 100% 100%)`;
+});
+const chartNodes = computed(() =>
+	chart.value.points.map((point) => {
+		const share = point.rain === null ? 0 : Math.max(0, Math.min(100, point.rain)) / 100;
+		return {
+			key: point.index,
+			isNow: point.isNow,
+			temp: tempText(point.temperature),
+			hour: hourText(point.time),
+			rain: point.rain,
+			left: `${(point.x * 100).toFixed(2)}%`,
+			dotTop: `${bandPercent(point.y).toFixed(2)}%`,
+			barHeight: `${(share * 100).toFixed(2)}%`,
+		};
+	})
 );
 
 /**
@@ -347,6 +436,68 @@ const layout = computed(() =>
         />
       </div>
 
+      <!-- El gráfico de las próximas horas (vasak-desktop#338): la temperatura
+           arriba —su curva es el borde de un área, no un trazo SVG, que en el
+           escritorio sale del tema o de la librería (guardia de diseño)— y las
+           barras de probabilidad de lluvia abajo, para las mismas horas del arco
+           del tablero de fecha. Aparece con algo de alto y se oculta en una celda
+           baja. Los colores salen del esquema de VasakOS (el acento para la
+           temperatura, el segundo acento para la lluvia); ninguno es literal
+           (decisión 8). -->
+      <div
+        v-if="day && layout.showHourly && chart.points.length"
+        class="hourly-chart flex min-w-0 flex-col gap-[0.5cqmin]"
+        style="height: 26cqmin"
+        role="img"
+        :aria-label="t('components.WeatherWidget.hourly')"
+      >
+        <!-- La temperatura de cada hora, sobre la curva (el área recortada). -->
+        <div class="relative min-h-0 flex-[3]">
+          <div
+            class="hourly-chart__area absolute inset-0"
+            :style="{ clipPath: tempArea, '-webkit-clip-path': tempArea }"
+          ></div>
+          <span
+            v-for="node in chartNodes"
+            :key="`dot-${node.key}`"
+            class="hourly-chart__dot"
+            :class="{ 'hourly-chart__dot--now': node.isNow }"
+            :style="{ left: node.left, top: node.dotTop }"
+          ></span>
+          <span
+            v-for="node in chartNodes"
+            :key="`temp-${node.key}`"
+            class="hourly-chart__temp"
+            :class="{ 'hourly-chart__temp--now': node.isNow }"
+            :style="{ left: node.left }"
+          >
+            {{ node.temp }}
+          </span>
+        </div>
+        <!-- Las barras de probabilidad de lluvia, desde la base hacia arriba. -->
+        <div class="relative min-h-0 flex-[2]">
+          <span
+            v-for="node in chartNodes"
+            :key="`rain-${node.key}`"
+            class="hourly-chart__bar"
+            :class="{ 'hourly-chart__bar--now': node.isNow }"
+            :style="{ left: node.left, height: node.barHeight }"
+          ></span>
+        </div>
+        <!-- La hora de cada punto, al pie. -->
+        <div class="relative h-[6cqmin] shrink-0">
+          <span
+            v-for="node in chartNodes"
+            :key="`hour-${node.key}`"
+            class="hourly-chart__hour"
+            :class="{ 'hourly-chart__hour--now': node.isNow }"
+            :style="{ left: node.left }"
+          >
+            {{ node.hour }}
+          </span>
+        </div>
+      </div>
+
       <!-- Los mosaicos de métricas extra (vasak-desktop#339): amanecer y
            atardecer, UV, calidad del aire, lluvia en mm, ráfagas, presión y
            visibilidad. Una fila que se desplaza de costado; muestra sólo los que
@@ -420,6 +571,84 @@ const layout = computed(() =>
 
 .weather-card {
 	background-repeat: no-repeat;
+}
+
+/* El gráfico de las próximas horas (vasak-desktop#338), en HTML y CSS.
+ *
+ * El escritorio no dibuja SVG en línea —salen del tema del sistema o de la
+ * librería, ver la guardia de diseño—, así que la curva de la temperatura es el
+ * borde superior de un área recortada con `clip-path` y las barras de lluvia son
+ * cajas. Los colores salen del esquema de VasakOS, nunca literales (decisión 8):
+ * la temperatura usa el acento (`--use-primary`); la lluvia, el segundo acento
+ * (`--use-secondary`), el mismo que el velo de lluvia del fondo; los textos, los
+ * grises de texto del esquema. La hora de ahora se resalta con el acento.
+ *
+ * Cada hora se ancla en su `x` con `left` y se centra con `translateX(-50%)`; la
+ * temperatura y la hora cuelgan de ese mismo centro, y la barra crece desde la
+ * base. */
+
+.hourly-chart__area {
+	background: color-mix(in srgb, var(--use-primary) 26%, transparent);
+	border-top: 1px solid var(--use-primary);
+}
+
+.hourly-chart__dot {
+	position: absolute;
+	width: 3.5cqmin;
+	height: 3.5cqmin;
+	max-width: 7px;
+	max-height: 7px;
+	transform: translate(-50%, -50%);
+	border-radius: var(--radius-corner-full);
+	background: var(--use-ui-surface);
+	border: 1px solid var(--use-primary);
+}
+
+.hourly-chart__dot--now {
+	background: var(--use-primary);
+}
+
+.hourly-chart__temp {
+	position: absolute;
+	top: 0;
+	transform: translateX(-50%);
+	font-size: clamp(0.55rem, 5cqmin, 0.8rem);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--use-text-muted);
+}
+
+.hourly-chart__temp--now {
+	color: var(--use-text-main);
+}
+
+.hourly-chart__bar {
+	position: absolute;
+	bottom: 0;
+	width: 4.5cqmin;
+	max-width: 10px;
+	min-height: 1px;
+	transform: translateX(-50%);
+	border-radius: var(--radius-corner-xs);
+	background: color-mix(in srgb, var(--use-secondary) 32%, transparent);
+}
+
+.hourly-chart__bar--now {
+	background: color-mix(in srgb, var(--use-secondary) 58%, transparent);
+}
+
+.hourly-chart__hour {
+	position: absolute;
+	top: 0;
+	transform: translateX(-50%);
+	font-size: clamp(0.5rem, 4.6cqmin, 0.72rem);
+	font-variant-numeric: tabular-nums;
+	color: var(--use-text-muted);
+}
+
+.hourly-chart__hour--now {
+	color: var(--use-text-main);
+	font-weight: 600;
 }
 
 .weather-card--clear-day {

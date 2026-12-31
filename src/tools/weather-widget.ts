@@ -6,7 +6,7 @@
  * las dibuja. El clima de cada día y los anillos salen de `date-board.ts`, que lo
  * comparte con el tablero de fecha.
  */
-import type { IsoDate, SegmentedOption } from '@vasakgroup/vue-libvasak';
+import type { ForecastHour, IsoDate, SegmentedOption } from '@vasakgroup/vue-libvasak';
 import type { DayWeather } from '@/tools/date-board';
 
 /** Dónde está una fecha en la lista del pronóstico, o −1. */
@@ -60,6 +60,8 @@ export function dayOptions(
 export interface WeatherLayout {
 	/** Los cuatro anillos entran cuando la celda tiene alto. */
 	showRings: boolean;
+	/** El gráfico de las próximas horas, con un poco más de alto (vasak-desktop#338). */
+	showHourly: boolean;
 	/** Los mosaicos de métricas extra, con un poco más de alto (vasak-desktop#339). */
 	showTiles: boolean;
 	/** Las tarjetas pasantes, con más alto todavía y más de un día. */
@@ -78,6 +80,10 @@ export function weatherLayout(
 ): WeatherLayout {
 	return {
 		showRings: height >= 260,
+		// El gráfico por hora es una franja baja que va justo encima de los
+		// mosaicos: aparece apenas pasa los anillos y necesita algo de ancho para
+		// que las columnas de las horas no se peguen.
+		showHourly: height >= 300 && width >= 180,
 		// Los mosaicos van en una fila que se desplaza de costado: cuesta poco
 		// alto, así que aparecen apenas por encima de los anillos y conviven con las
 		// tarjetas pasantes sin desbordar la celda.
@@ -166,4 +172,92 @@ export function weatherTiles(
 function formatVisibility(meters: number): string {
 	const km = meters / 1000;
 	return km >= 10 ? round(km) : oneDecimal(km);
+}
+
+// ── El gráfico de las próximas horas (vasak-desktop#338) ─────────────────────────
+
+/** Lo que `upcomingHours` de `date-board` devuelve y alimenta al gráfico. */
+export interface HourlyArc {
+	hours: readonly ForecastHour[];
+	current: number | null;
+	rain: readonly (number | null)[];
+}
+
+/** Un punto del gráfico por hora, ya ubicado, como lo dibuja el widget. */
+export interface HourlyChartPoint {
+	/** Posición en la ventana: 0 es la hora actual. */
+	index: number;
+	/** El instante de la hora; la etiqueta la formatea el componente (zona del lugar). */
+	time: Date | string;
+	/** La temperatura, en la unidad que ya trae el pronóstico. */
+	temperature: number;
+	/** La probabilidad de lluvia de 0 a 100, o `null` si el pronóstico no la trae. */
+	rain: number | null;
+	/** Si es la hora de ahora, para resaltarla. */
+	isNow: boolean;
+	/** La coordenada horizontal de 0 a 1, repartida pareja a lo ancho de la ventana. */
+	x: number;
+	/**
+	 * La coordenada vertical de la temperatura de 0 a 1: 0 es la máxima de la
+	 * ventana (arriba) y 1 la mínima (abajo), lista para multiplicar por el alto
+	 * del trazo. Con una sola temperatura —o todas iguales— va al medio (0,5).
+	 */
+	y: number;
+}
+
+/** El gráfico por hora armado: los puntos y el rango de temperatura que abarcan. */
+export interface HourlyChart {
+	points: HourlyChartPoint[];
+	/** La temperatura más baja de la ventana, para la escala y la etiqueta. */
+	minTemp: number;
+	/** La más alta. */
+	maxTemp: number;
+	/** Si alguna hora trae probabilidad de lluvia: sin ninguna, el widget no dibuja las barras. */
+	hasRain: boolean;
+}
+
+/**
+ * Las próximas horas convertidas en puntos del gráfico (vasak-desktop#338).
+ *
+ * Toma lo que arma `upcomingHours` —las mismas horas del arco del tablero de
+ * fecha, para no repetir la elección de la ventana ni el cálculo de «ahora»— y
+ * las ubica: la `x` reparte las horas parejo a lo ancho, la `y` sitúa la
+ * temperatura entre la máxima y la mínima de la ventana (arriba la más alta). La
+ * probabilidad de lluvia viaja tal cual para las barras. El componente sólo
+ * escala estos valores al tamaño del trazo; así la cuenta se prueba sin dibujar.
+ *
+ * Sin horas no hay gráfico. Con una sola —o con la ventana entera a la misma
+ * temperatura— la línea quedaría sin pendiente: se centra en 0,5 en vez de
+ * dividir por cero.
+ */
+export function hourlyChart(arc: HourlyArc): HourlyChart {
+	const hours = arc.hours;
+	const count = hours.length;
+	if (count === 0) return { points: [], minTemp: 0, maxTemp: 0, hasRain: false };
+
+	const temperatures = hours.map((hour) => hour.temperature);
+	const minTemp = Math.min(...temperatures);
+	const maxTemp = Math.max(...temperatures);
+	const span = maxTemp - minTemp;
+
+	const points = hours.map((hour, index) => {
+		const rawRain = arc.rain[index];
+		const rain = typeof rawRain === 'number' && Number.isFinite(rawRain) ? rawRain : null;
+		return {
+			index,
+			time: hour.time,
+			temperature: hour.temperature,
+			rain,
+			isNow: arc.current === index,
+			x: count === 1 ? 0.5 : index / (count - 1),
+			y: span === 0 ? 0.5 : (maxTemp - hour.temperature) / span,
+		};
+	});
+
+	return {
+		points,
+		minTemp,
+		maxTemp,
+		hasRain: points.some((point) => point.rain !== null),
+	};
 }
