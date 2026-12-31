@@ -126,6 +126,34 @@ describe('el refresco en vivo de los íconos en el menú de Connect', () => {
 		view.unmount();
 	});
 
+	test('dos refrescos del mismo teléfono que terminan fuera de orden dejan la lista del más nuevo', async () => {
+		appsState.devices = [phone('A', 'Pixel')];
+		appsState.appsBySerial.A = [app('a.uno', 'Uno')];
+		const view = mount(Menu, { attachTo: document.body });
+		await until(() => labels(view).length === 1);
+
+		// Primer AppsUpdated(A): la lectura toma la lista vieja y queda en vuelo.
+		appsState.appsBySerial.A = [app('a.uno', 'Vieja')];
+		const gateOld = newGate();
+		appsState.appsUpdatedHandler?.('A');
+		await until(() => appsState.appsCalls.length === 2);
+
+		// Segundo AppsUpdated(A): la lectura toma la lista nueva y también queda en vuelo.
+		appsState.appsBySerial.A = [app('a.uno', 'Nueva')];
+		const gateNew = newGate();
+		appsState.appsUpdatedHandler?.('A');
+		await until(() => appsState.appsCalls.length === 3);
+
+		// Terminan en orden inverso: primero la más nueva, después la vieja.
+		gateNew.resolve();
+		await until(() => labels(view).includes('Nueva'));
+		gateOld.resolve();
+		await settle();
+
+		expect(labels(view)).toEqual(['Nueva']);
+		view.unmount();
+	});
+
 	test('un fallo del refresco deja la lista visible y no muestra error', async () => {
 		appsState.devices = [phone('A', 'Pixel')];
 		appsState.appsBySerial.A = [app('a.uno', 'Uno')];

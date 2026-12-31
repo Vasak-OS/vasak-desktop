@@ -102,15 +102,21 @@ const loadApps = async (refresh = false) => {
  * diferencia de `loadApps`, no toca `loading`: así la lista no se desmonta ni
  * pierde el scroll —que es justo el punto del refresco en vivo— y la relectura
  * reemplaza sólo los `<img>` (la clave por `package` conserva cada `<li>`).
- * Además descarta la respuesta si, mientras se leía, la persona cambió de
- * teléfono: una respuesta tardía para A no puede pisar las apps de B. Un fallo
- * no borra la lista visible ni muestra un error; los íconos no se actualizan
- * esta vez y nada más.
+ * Además descarta la respuesta si ya no corresponde: si mientras se leía la
+ * persona cambió de teléfono (una respuesta tardía para A no puede pisar las
+ * apps de B, control por `serial`), o si arrancó un refresco más nuevo del mismo
+ * teléfono (`appsRefreshSeq`): si dos `AppsUpdated` del mismo teléfono resuelven
+ * fuera de orden, sólo escribe el último que arrancó, nunca uno viejo sobre uno
+ * nuevo. Un fallo no borra la lista visible ni muestra un error; los íconos no
+ * se actualizan esta vez y nada más.
  */
+let appsRefreshSeq = 0;
+
 const refreshAppsIcons = async (serial: string) => {
+	const seq = ++appsRefreshSeq;
 	try {
 		const fresh = await listConnectApps(serial, false);
-		if (selected.value === serial) {
+		if (seq === appsRefreshSeq && selected.value === serial) {
 			apps.value = fresh;
 			// Si la lectura anterior había fallado —el teléfono todavía no aceptaba
 			// el permiso de depuración, el caso más común—, un refresco exitoso
