@@ -266,6 +266,22 @@ const chartNodes = computed(() =>
 );
 
 /**
+ * El texto para quien no ve el gráfico (lector de pantalla). El gráfico va con
+ * `role="img"`, que oculta sus partes a la tecnología de asistencia; sin un
+ * equivalente de texto, la hora, la temperatura y la lluvia de cada punto se
+ * perderían. Se arma la lista hora por hora —«22 h, 21°, lluvia 80 %»— con las
+ * mismas cifras ya formateadas; la lluvia se nombra sólo cuando hay dato.
+ */
+const chartDescription = computed(() => {
+	const rainLabel = t('components.WeatherWidget.rain');
+	const parts = chartNodes.value.map((node) => {
+		const rain = node.rain === null ? '' : `, ${rainLabel} ${Math.round(node.rain)}%`;
+		return `${node.hour} ${node.temp}${rain}`;
+	});
+	return `${t('components.WeatherWidget.hourly')}: ${parts.join('; ')}`;
+});
+
+/**
  * Si el día que se muestra va en su cara diurna, para el fondo y el icono a la vez
  * (vasak-desktop#341). Para hoy lo decide el sol del lugar —el amanecer y el
  * atardecer de #339 leídos en la zona del lugar (#357)—; para otro día, la cara que
@@ -446,10 +462,10 @@ const layout = computed(() =>
            (decisión 8). -->
       <div
         v-if="day && layout.showHourly && chart.points.length"
-        class="hourly-chart flex min-w-0 flex-col gap-[0.5cqmin]"
-        style="height: 26cqmin"
+        class="hourly-chart flex min-w-0 shrink-0 flex-col gap-[0.5cqmin]"
+        style="height: clamp(56px, 22cqmin, 88px)"
         role="img"
-        :aria-label="t('components.WeatherWidget.hourly')"
+        :aria-label="chartDescription"
       >
         <!-- La temperatura de cada hora, sobre la curva (el área recortada). -->
         <div class="relative min-h-0 flex-[3]">
@@ -474,10 +490,14 @@ const layout = computed(() =>
             {{ node.temp }}
           </span>
         </div>
-        <!-- Las barras de probabilidad de lluvia, desde la base hacia arriba. -->
-        <div class="relative min-h-0 flex-[2]">
+        <!-- Las barras de probabilidad de lluvia, desde la base hacia arriba. La
+             banda entera se omite cuando ninguna hora trae probabilidad, y una
+             hora sin dato no dibuja barra: así un cero conocido (una barra mínima)
+             no se confunde con «sin dato» (ninguna barra). -->
+        <div v-if="chart.hasRain" class="relative min-h-0 flex-[2]">
           <span
             v-for="node in chartNodes"
+            v-show="node.rain !== null"
             :key="`rain-${node.key}`"
             class="hourly-chart__bar"
             :class="{ 'hourly-chart__bar--now': node.isNow }"
@@ -485,7 +505,7 @@ const layout = computed(() =>
           ></span>
         </div>
         <!-- La hora de cada punto, al pie. -->
-        <div class="relative h-[6cqmin] shrink-0">
+        <div class="relative h-[14px] shrink-0">
           <span
             v-for="node in chartNodes"
             :key="`hour-${node.key}`"

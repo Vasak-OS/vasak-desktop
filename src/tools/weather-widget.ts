@@ -80,10 +80,15 @@ export function weatherLayout(
 ): WeatherLayout {
 	return {
 		showRings: height >= 260,
-		// El gráfico por hora es una franja baja que va justo encima de los
-		// mosaicos: aparece apenas pasa los anillos y necesita algo de ancho para
-		// que las columnas de las horas no se peguen.
-		showHourly: height >= 300 && width >= 180,
+		// El gráfico por hora es la franja más opcional: va por encima de los
+		// anillos, los mosaicos y las tarjetas pasantes, así que sólo entra cuando
+		// la celda tiene alto de sobra para todos ellos y además el suyo (la franja
+		// no se encoge: reserva su alto, ver `shrink-0` en el componente). Por eso
+		// su umbral queda por encima del de las tarjetas pasantes (400) más lo que
+		// ocupa el gráfico; si no, en la celda de 6×6 el gráfico y los mosaicos se
+		// pisaban y las bandas del gráfico quedaban en nada. Pide algo de ancho para
+		// que las siete columnas de las horas no se peguen.
+		showHourly: height >= 470 && width >= 200,
 		// Los mosaicos van en una fila que se desplaza de costado: cuesta poco
 		// alto, así que aparecen apenas por encima de los anillos y conviven con las
 		// tarjetas pasantes sin desbordar la celda.

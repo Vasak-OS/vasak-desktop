@@ -261,19 +261,19 @@ describe('los mosaicos de métricas extra', () => {
 });
 
 describe('cuándo entra el gráfico por hora (vasak-desktop#338)', () => {
-	test('entra con 300 de alto y 180 de ancho', () => {
-		expect(weatherLayout(180, 300, false, 7).showHourly).toBe(true);
-		expect(weatherLayout(320, 300, true, 1).showHourly).toBe(true);
-		expect(weatherLayout(400, 500, false, 7).showHourly).toBe(true);
+	test('entra con 470 de alto y 200 de ancho', () => {
+		expect(weatherLayout(200, 470, false, 7).showHourly).toBe(true);
+		expect(weatherLayout(300, 500, true, 1).showHourly).toBe(true);
+		expect(weatherLayout(520, 600, false, 7).showHourly).toBe(true);
 	});
 
 	test('con menos alto no entra', () => {
-		expect(weatherLayout(300, 299, false, 7).showHourly).toBe(false);
-		expect(weatherLayout(400, 150, false, 7).showHourly).toBe(false);
+		expect(weatherLayout(300, 469, false, 7).showHourly).toBe(false);
+		expect(weatherLayout(400, 300, false, 7).showHourly).toBe(false);
 	});
 
 	test('con menos ancho no entra', () => {
-		expect(weatherLayout(179, 320, false, 7).showHourly).toBe(false);
+		expect(weatherLayout(199, 470, false, 7).showHourly).toBe(false);
 	});
 });
 
