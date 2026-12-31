@@ -7,11 +7,14 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { IsoDate } from '@vasakgroup/vue-libvasak';
+import type { ForecastHour } from '@vasakgroup/vue-libvasak';
 import type { DayWeather } from '../src/tools/date-board';
 import {
 	canStep,
 	dayIndex,
 	dayOptions,
+	type HourlyArc,
+	hourlyChart,
 	stepDate,
 	type WeatherTileLabels,
 	weatherLayout,
@@ -254,5 +257,100 @@ describe('los mosaicos de métricas extra', () => {
 
 	test('un cero es un dato: UV 0 de noche se muestra', () => {
 		expect(byKey(weatherTiles(day({ uv: 0 }), labels, hhmm), 'uv')?.display).toBe('0');
+	});
+});
+
+describe('cuándo entra el gráfico por hora (vasak-desktop#338)', () => {
+	test('entra con 470 de alto y 200 de ancho', () => {
+		expect(weatherLayout(200, 470, false, 7).showHourly).toBe(true);
+		expect(weatherLayout(300, 500, true, 1).showHourly).toBe(true);
+		expect(weatherLayout(520, 600, false, 7).showHourly).toBe(true);
+	});
+
+	test('con menos alto no entra', () => {
+		expect(weatherLayout(300, 469, false, 7).showHourly).toBe(false);
+		expect(weatherLayout(400, 300, false, 7).showHourly).toBe(false);
+	});
+
+	test('con menos ancho no entra', () => {
+		expect(weatherLayout(199, 470, false, 7).showHourly).toBe(false);
+	});
+});
+
+describe('el gráfico por hora', () => {
+	const hour = (temperature: number, index = 0): ForecastHour => ({
+		time: new Date(Date.UTC(2026, 2, 22, index)),
+		icon: 'weather-clear',
+		temperature,
+		description: '',
+	});
+	const arcOf = (temps: number[], rain: (number | null)[], current: number | null = 0): HourlyArc => ({
+		hours: temps.map((t, i) => hour(t, i)),
+		current,
+		rain,
+	});
+
+	test('sin horas no hay gráfico', () => {
+		expect(hourlyChart({ hours: [], current: null, rain: [] })).toEqual({
+			points: [],
+			minTemp: 0,
+			maxTemp: 0,
+			hasRain: false,
+		});
+	});
+
+	test('las horas se reparten parejo de 0 a 1 a lo ancho', () => {
+		const chart = hourlyChart(arcOf([10, 12, 14, 16, 18], [0, 0, 0, 0, 0]));
+		expect(chart.points.map((p) => p.x)).toEqual([0, 0.25, 0.5, 0.75, 1]);
+		expect(chart.points.map((p) => p.index)).toEqual([0, 1, 2, 3, 4]);
+	});
+
+	test('la temperatura máxima va arriba (0), la mínima abajo (1) y el resto en proporción', () => {
+		const chart = hourlyChart(arcOf([10, 20, 15, 12.5], [null, null, null, null]));
+		expect(chart.minTemp).toBe(10);
+		expect(chart.maxTemp).toBe(20);
+		expect(chart.points.map((p) => p.y)).toEqual([1, 0, 0.5, 0.75]);
+	});
+
+	test('con todas las temperaturas iguales la línea queda al medio, sin dividir por cero', () => {
+		const chart = hourlyChart(arcOf([18, 18, 18], [null, null, null]));
+		expect(chart.points.map((p) => p.y)).toEqual([0.5, 0.5, 0.5]);
+		expect(chart.points.every((p) => Number.isFinite(p.y))).toBe(true);
+		expect(chart.minTemp).toBe(18);
+		expect(chart.maxTemp).toBe(18);
+	});
+
+	test('con una sola hora el punto queda centrado', () => {
+		const chart = hourlyChart(arcOf([21], [30]));
+		expect(chart.points).toHaveLength(1);
+		expect(chart.points[0]).toMatchObject({ x: 0.5, y: 0.5, temperature: 21, rain: 30, isNow: true });
+	});
+
+	test('sólo la hora actual está marcada como ahora', () => {
+		const chart = hourlyChart(arcOf([1, 2, 3], [0, 0, 0], 1));
+		expect(chart.points.map((p) => p.isNow)).toEqual([false, true, false]);
+		expect(hourlyChart(arcOf([1, 2], [0, 0], null)).points.some((p) => p.isNow)).toBe(false);
+	});
+
+	test('la lluvia viaja tal cual, y un dato que falta o no es número queda en null', () => {
+		const chart = hourlyChart(
+			arcOf([1, 2, 3, 4, 5], [0, 45, null, Number.NaN, '70' as unknown as number])
+		);
+		expect(chart.points.map((p) => p.rain)).toEqual([0, 45, null, null, null]);
+		// Un arco con menos lluvias que horas tampoco se rompe.
+		expect(hourlyChart(arcOf([1, 2, 3], [50])).points.map((p) => p.rain)).toEqual([50, null, null]);
+	});
+
+	test('hasRain es verdadero si alguna hora trae lluvia, aunque sea 0 %', () => {
+		expect(hourlyChart(arcOf([1, 2], [null, 0])).hasRain).toBe(true);
+		expect(hourlyChart(arcOf([1, 2], [null, null])).hasRain).toBe(false);
+		expect(hourlyChart(arcOf([1, 2], [])).hasRain).toBe(false);
+	});
+
+	test('cada punto conserva la hora y la temperatura de su hora', () => {
+		const arc = arcOf([3, 9], [1, 2]);
+		const chart = hourlyChart(arc);
+		expect(chart.points.map((p) => p.time)).toEqual(arc.hours.map((h) => h.time));
+		expect(chart.points.map((p) => p.temperature)).toEqual([3, 9]);
 	});
 });

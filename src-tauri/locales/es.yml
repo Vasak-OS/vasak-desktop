@@ -623,6 +623,7 @@ components:
     humidity: Humedad
     rain: Lluvia
     feelsLike: Sensación
+    hourly: Temperatura y lluvia de las próximas horas
     uv: UV
     aqi: Calidad aire
     pm25: PM2.5

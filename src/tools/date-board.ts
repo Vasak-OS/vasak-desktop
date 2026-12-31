@@ -301,7 +301,7 @@ export const ARC_HOURS = 7;
 
 /**
  * Las horas del arco: la actual y las que siguen, con su icono y su
- * temperatura, y cuál es la actual.
+ * temperatura, cuál es la actual y la probabilidad de lluvia de cada una.
  *
  * Una ventana fija y no «lo que queda del día»: a las 23 lo que queda del día
  * es una hora, y el arco quedaría vacío justo cuando se mira el pronóstico de
@@ -311,25 +311,37 @@ export const ARC_HOURS = 7;
  * `utcOffsetSeconds` es el desfase con el que se armaron los instantes de las
  * horas: la vista se lo pasa igual a `HourlyForecast` para que formatee la
  * etiqueta en la zona del lugar (ver `placeOffsetSeconds`, `forecastInstant`).
+ *
+ * `rain` va en paralelo con `hours` —`rain[i]` es la probabilidad de lluvia de
+ * `hours[i]`, de 0 a 100, o `null` si el pronóstico no la trae— y se arma en el
+ * mismo paso que las horas para que no se corra respecto de ellas. El tablero de
+ * fecha no la usa; el gráfico por hora del widget sí (vasak-desktop#338).
  */
 export function upcomingHours(
 	weather: ForecastData | null | undefined,
 	now: Date,
 	describe: (code: number) => string = () => '',
 	count = ARC_HOURS
-): { hours: ForecastHour[]; current: number | null; utcOffsetSeconds: number } {
+): {
+	hours: ForecastHour[];
+	current: number | null;
+	utcOffsetSeconds: number;
+	rain: (number | null)[];
+} {
 	const hourly = weather?.hourly;
 	const times = hourly?.time ?? [];
 	const temperatures = hourly?.temperature_2m ?? [];
 	const codes = hourly?.weather_code ?? [];
+	const probabilities = hourly?.precipitation_probability ?? [];
 	const utcOffsetSeconds = placeOffsetSeconds(weather);
 	if (times.length === 0 || temperatures.length === 0)
-		return { hours: [], current: null, utcOffsetSeconds };
+		return { hours: [], current: null, utcOffsetSeconds, rain: [] };
 
 	const start = hourIndexOf(weather, now);
-	if (start < 0) return { hours: [], current: null, utcOffsetSeconds };
+	if (start < 0) return { hours: [], current: null, utcOffsetSeconds, rain: [] };
 
 	const hours: ForecastHour[] = [];
+	const rain: (number | null)[] = [];
 	for (let index = start; index < Math.min(times.length, start + count); index += 1) {
 		const time = forecastInstant(times[index] as string, utcOffsetSeconds);
 		const temperature = temperatures[index];
@@ -342,8 +354,10 @@ export function upcomingHours(
 			temperature,
 			description: typeof code === 'number' ? describe(code) : '',
 		});
+		const probability = probabilities[index];
+		rain.push(typeof probability === 'number' && Number.isFinite(probability) ? probability : null);
 	}
-	return { hours, current: hours.length > 0 ? 0 : null, utcOffsetSeconds };
+	return { hours, current: hours.length > 0 ? 0 : null, utcOffsetSeconds, rain };
 }
 
 /** El clima de un día, como lo dibuja la columna de la derecha. */
