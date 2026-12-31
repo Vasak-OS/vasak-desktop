@@ -97,6 +97,25 @@ const loadApps = async (refresh = false) => {
 	}
 };
 
+/**
+ * Refresco en vivo de los íconos cuando el demonio avisa `AppsUpdated`. A
+ * diferencia de `loadApps`, no toca `loading`: así la lista no se desmonta ni
+ * pierde el scroll —que es justo el punto del refresco en vivo— y la relectura
+ * reemplaza sólo los `<img>` (la clave por `package` conserva cada `<li>`).
+ * Además descarta la respuesta si, mientras se leía, la persona cambió de
+ * teléfono: una respuesta tardía para A no puede pisar las apps de B. Un fallo
+ * no borra la lista visible ni muestra un error; los íconos no se actualizan
+ * esta vez y nada más.
+ */
+const refreshAppsIcons = async (serial: string) => {
+	try {
+		const fresh = await listConnectApps(serial, false);
+		if (selected.value === serial) apps.value = fresh;
+	} catch (error) {
+		logError('No se pudieron refrescar los íconos de las apps del teléfono:', error);
+	}
+};
+
 const loadDevices = async () => {
 	const previous = device.value?.state;
 	devices.value = await listConnectDevices();
@@ -214,6 +233,20 @@ onMounted(async () => {
 	);
 	unlisteners.push(pairingUnlisten);
 
+	// Los íconos de las apps se extraen en segundo plano; el demonio avisa con
+	// `AppsUpdated(serial)` al terminar. Se suscribe y se espera a que el listener
+	// nativo quede enganchado ANTES de la lectura inicial de apps: así un
+	// `AppsUpdated` emitido en el hueco entre suscribir y enganchar —el `listen()`
+	// es asíncrono— no se pierde, porque la lectura ve su efecto y lo posterior
+	// llega por el evento. Si el menú muestra ese teléfono, `refreshAppsIcons`
+	// vuelve a leer la lista —un acierto de caché, al instante— en vivo. Otro
+	// teléfono, o ninguno seleccionado, no hace nada.
+	const appsUpdated = onConnectAppsUpdated((serial) => {
+		if (appsUpdateMatchesOpenMenu(selected.value, serial)) void refreshAppsIcons(serial);
+	});
+	unlisteners.push(appsUpdated.unsubscribe);
+	await appsUpdated.ready;
+
 	await loadDevices();
 	running.value = await listConnectRunning();
 
@@ -247,18 +280,6 @@ onMounted(async () => {
 		subscriptions.map(([event, handler]) =>
 			listen(event, handler).then((un) => unlisteners.push(un))
 		)
-	);
-
-	// Los íconos de las apps se extraen en segundo plano: el demonio avisa con
-	// `AppsUpdated(serial)` cuando terminó. Si el menú está mostrando ese
-	// teléfono, se vuelve a leer la lista —ahora un acierto de caché, al
-	// instante— y los íconos aparecen en vivo sin remontar la lista (la clave
-	// por `package` deja que sólo cambie el `<img>`). Una señal de otro teléfono,
-	// o con ninguno seleccionado, no hace nada.
-	unlisteners.push(
-		onConnectAppsUpdated((serial) => {
-			if (appsUpdateMatchesOpenMenu(selected.value, serial)) void loadApps(false);
-		})
 	);
 
 	document.addEventListener('keydown', onKeydown);

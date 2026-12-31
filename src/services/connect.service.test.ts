@@ -236,8 +236,8 @@ describe('refresco en vivo de las apps del teléfono', () => {
 
 	test('el evento connect-apps-updated llama al handler con el serial y deja de hacerlo al desuscribir', async () => {
 		const received: string[] = [];
-		const unsubscribe = onConnectAppsUpdated((serial) => received.push(serial));
-		await eventBus.whenReady('connect-apps-updated');
+		const { unsubscribe, ready } = onConnectAppsUpdated((serial) => received.push(serial));
+		await ready;
 
 		await emit('connect-apps-updated', 'SERIAL123');
 		expect(received).toEqual(['SERIAL123']);
@@ -249,12 +249,20 @@ describe('refresco en vivo de las apps del teléfono', () => {
 
 	test('onConnectAppsUpdated ignora los eventos de otro nombre', async () => {
 		const received: string[] = [];
-		const unsubscribe = onConnectAppsUpdated((serial) => received.push(serial));
-		await eventBus.whenReady('connect-apps-updated');
+		const { unsubscribe, ready } = onConnectAppsUpdated((serial) => received.push(serial));
+		await ready;
 
 		await emit('connect-webcam-changed', 'SERIAL123');
 		expect(received).toEqual([]);
 		unsubscribe();
+	});
+
+	test('onConnectAppsUpdated devuelve unsubscribe y un ready que resuelve al enganchar el listener', async () => {
+		const subscription = onConnectAppsUpdated(() => {});
+		expect(typeof subscription.unsubscribe).toBe('function');
+		expect(subscription.ready).toBeInstanceOf(Promise);
+		await expect(subscription.ready).resolves.toBeUndefined();
+		subscription.unsubscribe();
 	});
 
 	test('con el menú abierto para ese serial la señal refresca', () => {

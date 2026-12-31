@@ -34,15 +34,22 @@ export const listConnectApps = (serial: string, refresh = false): Promise<Connec
 /**
  * Calls `handler` with a phone's serial each time the daemon finishes
  * extracting that phone's app icons in the background and emits `AppsUpdated`.
- * Returns the unsubscribe function.
+ * Returns `unsubscribe` and a `ready` promise that resolves once the native
+ * listener is attached: a consumer that does an initial read and then relies on
+ * the event should `await ready` before that read, so a signal emitted in the
+ * gap between subscribing and attaching —the `listen()` is async— is not lost.
  *
  * The daemon now answers `connect_list_apps` at once with whatever icons are
  * already cached and extracts the rest off the critical path; when it is done it
  * emits this so the open menu can re-read the list — an instant cache hit — and
  * show the icons live instead of only on the next open.
  */
-export const onConnectAppsUpdated = (handler: (serial: string) => void): (() => void) =>
-	eventBus.subscribe<string>('connect-apps-updated', handler);
+export const onConnectAppsUpdated = (
+	handler: (serial: string) => void
+): { unsubscribe: () => void; ready: Promise<void> } => ({
+	unsubscribe: eventBus.subscribe<string>('connect-apps-updated', handler),
+	ready: eventBus.whenReady('connect-apps-updated'),
+});
 
 /**
  * Whether an `AppsUpdated` signal for `updatedSerial` should refresh the menu:

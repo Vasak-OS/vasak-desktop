@@ -46,7 +46,7 @@ export const listConnectApps = async () => [];
 export const listConnectRunning = async () => [];
 export const launchConnectApp = async () => 0;
 export const stopConnectApp = async () => true;
-export const onConnectAppsUpdated = () => () => {};
+export const onConnectAppsUpdated = () => ({ unsubscribe: () => {}, ready: Promise.resolve() });
 export const appsUpdateMatchesOpenMenu = (selected: string, updated: string) =>
 	selected !== '' && selected === updated;
 export const pendingConnectPairing = async () => {
