@@ -147,6 +147,42 @@ describe('el refresco en vivo de los íconos en el menú de Connect', () => {
 		view.unmount();
 	});
 
+	test('un refresco exitoso quita el error de la lectura inicial y muestra la lista recuperada', async () => {
+		appsState.devices = [phone('A', 'Pixel')];
+		appsState.appsBySerial.A = [app('a.uno', 'Uno')];
+		// El teléfono todavía no aceptó la depuración: la lectura inicial falla.
+		appsState.appsErrors.A = new Error('permiso de depuración pendiente');
+		const view = mount(Menu, { attachTo: document.body });
+		await until(() => view.findComponent({ name: 'AlertMessage' }).exists());
+		expect(view.text()).toContain('permiso de depuración pendiente');
+		expect(view.find('ul').exists()).toBe(false);
+
+		// El demonio avisa y la relectura ya sale bien.
+		appsState.appsUpdatedHandler?.('A');
+		await until(() => labels(view).length === 1);
+
+		expect(labels(view)).toEqual(['Uno']);
+		expect(view.findComponent({ name: 'AlertMessage' }).exists()).toBe(false);
+		expect(view.find('ul').exists()).toBe(true);
+		view.unmount();
+	});
+
+	test('un fallo del refresco no limpia el error previo ni inventa una lista', async () => {
+		appsState.devices = [phone('A', 'Pixel')];
+		appsState.appsErrors.A = new Error('permiso de depuración pendiente');
+		const view = mount(Menu, { attachTo: document.body });
+		await until(() => view.findComponent({ name: 'AlertMessage' }).exists());
+
+		appsState.appsErrors.A = new Error('otro fallo');
+		appsState.appsUpdatedHandler?.('A');
+		await until(() => appsState.appsCalls.length === 2);
+		await settle();
+
+		expect(view.text()).toContain('permiso de depuración pendiente');
+		expect(view.find('ul').exists()).toBe(false);
+		view.unmount();
+	});
+
 	test('una señal de otro teléfono no relee las apps', async () => {
 		appsState.devices = [phone('A', 'Pixel')];
 		appsState.appsBySerial.A = [app('a.uno', 'Uno')];

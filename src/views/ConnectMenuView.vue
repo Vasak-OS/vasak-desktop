@@ -110,7 +110,15 @@ const loadApps = async (refresh = false) => {
 const refreshAppsIcons = async (serial: string) => {
 	try {
 		const fresh = await listConnectApps(serial, false);
-		if (selected.value === serial) apps.value = fresh;
+		if (selected.value === serial) {
+			apps.value = fresh;
+			// Si la lectura anterior había fallado —el teléfono todavía no aceptaba
+			// el permiso de depuración, el caso más común—, un refresco exitoso
+			// limpia ese error: sin esto el template seguiría mostrando el
+			// `AlertMessage` en vez de la lista ya recuperada. Un fallo del refresco
+			// queda en silencio (el `catch`), sin pisar la lista ni mostrar error.
+			errorMessage.value = '';
+		}
 	} catch (error) {
 		logError('No se pudieron refrescar los íconos de las apps del teléfono:', error);
 	}

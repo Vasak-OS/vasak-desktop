@@ -35,6 +35,8 @@ export const appsState = {
 	appsGates: [] as Array<Deferred<void>>,
 	/** Cada lectura de apps: serial y `refresh`. */
 	appsCalls: [] as Array<{ serial: string; refresh: boolean }>,
+	/** Si hay un error para el serial, la próxima lectura de sus apps lo lanza y lo consume. */
+	appsErrors: {} as Record<string, Error>,
 	devicesCalls: 0,
 	/** El handler que la vista registró para `AppsUpdated`. */
 	appsUpdatedHandler: null as ((serial: string) => void) | null,
@@ -48,6 +50,7 @@ export const resetAppsState = () => {
 	appsState.appsBySerial = {};
 	appsState.appsGates = [];
 	appsState.appsCalls = [];
+	appsState.appsErrors = {};
 	appsState.devicesCalls = 0;
 	appsState.appsUpdatedHandler = null;
 	appsState.unsubscribed = 0;
@@ -74,6 +77,11 @@ export const listConnectApps = async (serial: string, refresh = false) => {
 	const answer = appsState.appsBySerial[serial] ?? [];
 	const gate = appsState.appsGates.shift();
 	if (gate) await gate.promise;
+	const failure = appsState.appsErrors[serial];
+	if (failure) {
+		delete appsState.appsErrors[serial];
+		throw failure;
+	}
 	return answer;
 };
 export const listConnectRunning = async () => [];
