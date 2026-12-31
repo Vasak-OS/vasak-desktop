@@ -241,13 +241,18 @@ function hourText(time: Date | string): string {
  * para que el máximo y el mínimo no queden pegados al borde.
  */
 const bandPercent = (y: number) => 6 + y * 88;
+// La `x` se mete un margen a cada lado (0..1 → 8 %..92 %) para que la etiqueta de
+// la primera y la última hora, centradas en su punto, no se corten contra el
+// borde de la celda.
+const H_INSET = 8;
+const xPercent = (x: number) => H_INSET + x * (100 - 2 * H_INSET);
 const tempArea = computed(() => {
 	const points = chart.value.points;
 	if (points.length === 0) return 'none';
 	const vertices = points
-		.map((point) => `${(point.x * 100).toFixed(2)}% ${bandPercent(point.y).toFixed(2)}%`)
+		.map((point) => `${xPercent(point.x).toFixed(2)}% ${bandPercent(point.y).toFixed(2)}%`)
 		.join(', ');
-	return `polygon(0% 100%, ${vertices}, 100% 100%)`;
+	return `polygon(${H_INSET}% 100%, ${vertices}, ${100 - H_INSET}% 100%)`;
 });
 const chartNodes = computed(() =>
 	chart.value.points.map((point) => {
@@ -258,7 +263,7 @@ const chartNodes = computed(() =>
 			temp: tempText(point.temperature),
 			hour: hourText(point.time),
 			rain: point.rain,
-			left: `${(point.x * 100).toFixed(2)}%`,
+			left: `${xPercent(point.x).toFixed(2)}%`,
 			dotTop: `${bandPercent(point.y).toFixed(2)}%`,
 			barHeight: `${(share * 100).toFixed(2)}%`,
 		};
